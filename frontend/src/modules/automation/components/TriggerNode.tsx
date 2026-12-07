@@ -1,31 +1,47 @@
-import { Handle, Position } from '@xyflow/react';
 import { Zap } from 'lucide-react';
+import { NodeShell } from './NodeShell';
 
-export const TriggerNode = ({ data }: any) => {
+export const TriggerNode = ({ data, selected }: any) => {
+  const keywords = data.keywords || [];
+
   return (
-    <div className="bg-white dark:bg-gray-950 rounded-2xl shadow-lg border border-accent-200 dark:border-accent-900/50 w-64 overflow-hidden transition-all hover:shadow-accent-500/10 group node-container">
-      <Handle type="source" position={Position.Bottom} className="!bg-white dark:!bg-slate-700 !border-accent-400 group-hover:!bg-accent-500" />
-      <div className="bg-black dark:bg-gray-900 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Zap className="w-4 h-4 text-accent-400" />
-          <h3 className="font-black text-[10px] text-white uppercase tracking-widest">Disparador</h3>
-        </div>
-        <div className="w-1.5 h-1.5 rounded-full bg-accent-400 animate-pulse" />
-      </div>
-      <div className="p-4 bg-white dark:bg-gray-950 group-hover:bg-accent-50/30 dark:group-hover:bg-accent-950/20 transition-colors">
-        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2.5 block">Palabras Clave</label>
+    <NodeShell
+      type="trigger"
+      title="Disparador"
+      subtitle="Inicio del Flujo"
+      icon={<Zap className="w-4 h-4" />}
+      selected={selected}
+      widthClass="w-72"
+      hasTarget={false}
+      hasSource={true}
+      notifyAgent={!!data.notifyAgent}
+      notifyRouteName={data.notifyRouteName}
+      headerRight={
+        <span className="flex h-2 w-2 relative">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+        </span>
+      }
+    >
+      <div>
+        <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2 block">
+          Palabras Clave
+        </label>
         <div className="flex flex-wrap gap-1.5">
-          {data.keywords && data.keywords.length > 0 ? (
-            data.keywords.map((kw: string, i: number) => (
-              <span key={i} className="px-2.5 py-1 bg-accent-50 dark:bg-accent-500/10 text-[9px] font-black text-accent-600 dark:text-accent-300 rounded-lg border border-accent-200 dark:border-accent-800/50 uppercase tracking-tight">
+          {keywords.length > 0 ? (
+            keywords.map((kw: string, i: number) => (
+              <span
+                key={i}
+                className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-500/10 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 rounded-lg border border-emerald-200/70 dark:border-emerald-800/50"
+              >
                 {kw}
               </span>
             ))
           ) : (
-            <span className="text-[10px] text-slate-400 font-black uppercase tracking-widest italic">Sin configurar</span>
+            <span className="text-xs text-slate-400 italic">Sin palabras clave</span>
           )}
         </div>
       </div>
-    </div>
+    </NodeShell>
   );
 };

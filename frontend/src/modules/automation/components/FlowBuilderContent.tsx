@@ -30,13 +30,14 @@ import { ConditionNode } from './ConditionNode';
 import { LlmNode } from './LlmNode';
 import { KnowledgeRetrievalNode } from './KnowledgeRetrievalNode';
 import { EmailNode } from './EmailNode';
+import { NotifyAgentNode } from './NotifyAgentNode';
 import { FlowSimulator } from './FlowSimulator';
 import { TriggerInput } from './TriggerInput';
 import { Dropdown } from '../../../components/ui/Dropdown';
 import {
   Save, Bot, Play, Zap, Settings, Layers,
   Trash2, GitBranch, Sparkles, Library, UserCheck,
-  ChevronRight, Plus, BadgeInfo, HelpCircle, Edit2, Mail
+  ChevronRight, Plus, BadgeInfo, HelpCircle, Edit2, Mail, BellRing
 } from 'lucide-react';
 import {
   HiMiniPlus,
@@ -55,6 +56,7 @@ import {
 import { saveFlows, getActiveConnectionsForFlow } from '../../../services/api';
 import { Loader } from '../../../components/ui/Loader';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
+import { BOT_CATEGORIES } from '../categories';
 
 // Textos de ayuda que se muestran en el icono "?" del panel de propiedades.
 // Centraliza los tips para que no ocupen espacio dentro del formulario.
@@ -71,6 +73,7 @@ const NODE_HELP_TEXTS: Record<string, string> = {
   delay: 'Pausa el flujo temporalmente simulando que el bot está escribiendo o esperando.',
   webhook: 'Envía datos a un sistema externo o API de tu empresa.',
   handoff: 'Detiene el bot y transfiere la conversación a un agente humano.',
+  notify_agent: 'Envía una alerta en tiempo real a los agentes humanos cuando un usuario entra a esta ruta (sin detener el bot, a menos que lo actives).',
   email: 'Compone y envía un correo electrónico. Puedes usar {{variable}} para insertar datos capturados del usuario.',
   llm: 'Genera una respuesta usando un modelo de lenguaje (LLM) con contexto de la conversación.',
   knowledge_retrieval: 'Busca información relevante en una base de conocimiento y la usa como contexto.',
@@ -116,6 +119,7 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
   capture_phone: CapturePhoneNode,
     webhook: WebhookNode,
     handoff: HandoffNode,
+    notify_agent: NotifyAgentNode,
     delay: DelayNode,
     catalog: CatalogNode,
     condition: ConditionNode,
@@ -416,35 +420,49 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
   };
 
   const chatNodes = [
-    { id: 'trigger', label: 'Disparador', sub: 'Palabras Clave', icon: HiMiniBolt, color: 'accent', helpText: 'Inicia el flujo cuando el usuario envía un mensaje que coincide con las palabras clave.' },
-    { id: 'text', label: 'Texto', sub: 'Mensaje Simple', icon: HiMiniChatBubbleBottomCenterText, color: 'accent', helpText: 'Envía un mensaje de texto simple al usuario.' },
-    { id: 'interactive', label: 'Botones', sub: 'Opciones Rápidas', icon: HiMiniSquare3Stack3D, color: 'accent', helpText: 'Envía un mensaje con botones interactivos para que el usuario elija una opción.' },
-    { id: 'confirmation', label: 'Confirmación', sub: 'Sí / No', icon: HiMiniCheckCircle, color: 'accent', helpText: 'Pide al usuario confirmar Sí o No y bifurca el flujo según la respuesta.' },
-    { id: 'media', label: 'Media', sub: 'Imagen / Video', icon: HiMiniVideoCamera, color: 'accent', helpText: 'Envía una imagen, video o documento adjunto.' },
-    { id: 'catalog', label: 'Catálogo', sub: 'Enviar Producto', icon: HiMiniStar, color: 'accent', helpText: 'Envía un producto desde tu catálogo al usuario.' },
+    { id: 'trigger', label: 'Disparador', sub: 'Palabras Clave', icon: HiMiniBolt, color: 'emerald', helpText: 'Inicia el flujo cuando el usuario envía un mensaje que coincide con las palabras clave.' },
+    { id: 'text', label: 'Texto', sub: 'Mensaje Simple', icon: HiMiniChatBubbleBottomCenterText, color: 'blue', helpText: 'Envía un mensaje de texto simple al usuario.' },
+    { id: 'interactive', label: 'Botones', sub: 'Opciones Rápidas', icon: HiMiniSquare3Stack3D, color: 'violet', helpText: 'Envía un mensaje con botones interactivos para que el usuario elija una opción.' },
+    { id: 'confirmation', label: 'Confirmación', sub: 'Sí / No', icon: HiMiniCheckCircle, color: 'teal', helpText: 'Pide al usuario confirmar Sí o No y bifurca el flujo según la respuesta.' },
+    { id: 'media', label: 'Media', sub: 'Imagen / Video', icon: HiMiniVideoCamera, color: 'rose', helpText: 'Envía una imagen, video o documento adjunto.' },
+    { id: 'catalog', label: 'Catálogo', sub: 'Enviar Producto', icon: HiMiniStar, color: 'amber', helpText: 'Envía un producto desde tu catálogo al usuario.' },
   ];
 
   const integrationNodes = [
-    { id: 'capture', label: 'Captura', sub: 'Pedir Dato', icon: HiMiniVariable, color: 'accent', helpText: 'Hace una pregunta y guarda la respuesta del usuario en una variable (ej. @nombre).' },
-    { id: 'capture_phone', label: 'Capturar Celular', sub: 'Pedir Número', icon: HiMiniVariable, color: 'accent', helpText: 'Pide al usuario su número de celular. Se valida y guarda automáticamente en el contacto.' },
-    { id: 'condition', label: 'Condición', sub: 'Si / Entonces', icon: GitBranch, color: 'accent', helpText: 'Evalúa una condición (ej. variable existe, valor es igual) y bifurca el flujo según el resultado.' },
-    { id: 'delay', label: 'Espera', sub: 'Escribiendo...', icon: HiMiniClock, color: 'accent', helpText: 'Pausa el flujo temporalmente simulando que el bot está escribiendo o esperando.' },
-    { id: 'webhook', label: 'Webhook', sub: 'API Externa', icon: HiMiniGlobeAlt, color: 'accent', helpText: 'Envía datos a un sistema externo o API de tu empresa.' },
-    { id: 'handoff', label: 'Humano', sub: 'Transferir', icon: HiMiniUserPlus, color: 'accent', helpText: 'Detiene el bot y transfiere la conversación a un agente humano.' },
-    { id: 'email', label: 'Correo', sub: 'Enviar Email', icon: Mail, color: 'accent', helpText: 'Compone y envía un correo electrónico directamente desde el flujo a la dirección indicada.' },
+    { id: 'capture', label: 'Captura', sub: 'Pedir Dato', icon: HiMiniVariable, color: 'cyan', helpText: 'Hace una pregunta y guarda la respuesta del usuario en una variable (ej. @nombre).' },
+    { id: 'capture_phone', label: 'Capturar Celular', sub: 'Pedir Número', icon: HiMiniVariable, color: 'sky', helpText: 'Pide al usuario su número de celular. Se valida y guarda automáticamente en el contacto.' },
+    { id: 'condition', label: 'Condición', sub: 'Si / Entonces', icon: GitBranch, color: 'amber', helpText: 'Evalúa una condición (ej. variable existe, valor es igual) y bifurca el flujo según el resultado.' },
+    { id: 'delay', label: 'Espera', sub: 'Escribiendo...', icon: HiMiniClock, color: 'slate', helpText: 'Pausa el flujo temporalmente simulando que el bot está escribiendo o esperando.' },
+    { id: 'webhook', label: 'Webhook', sub: 'API Externa', icon: HiMiniGlobeAlt, color: 'orange', helpText: 'Envía datos a un sistema externo o API de tu empresa.' },
+    { id: 'notify_agent', label: 'Notificar Agente', sub: 'Alerta de Ruta', icon: BellRing, color: 'amber', helpText: 'Notifica en tiempo real a un agente humano cuando el usuario entra a esta ruta.' },
+    { id: 'handoff', label: 'Humano', sub: 'Transferir', icon: HiMiniUserPlus, color: 'red', helpText: 'Detiene el bot y transfiere la conversación a un agente humano.' },
+    { id: 'email', label: 'Correo', sub: 'Enviar Email', icon: Mail, color: 'pink', helpText: 'Compone y envía un correo electrónico directamente desde el flujo a la dirección indicada.' },
   ];
 
   const aiNodes = [
-    { id: 'llm', label: 'IA Completa', sub: 'Chat LLM', icon: HiMiniBolt, color: 'accent', helpText: 'Genera una respuesta usando un modelo de lenguaje (LLM) con contexto de la conversación.' },
-    { id: 'knowledge_retrieval', label: 'Base Conocimiento', sub: 'RAG', icon: HiMiniSquare3Stack3D, color: 'accent', helpText: 'Busca información relevante en una base de conocimiento y la usa como contexto.' },
+    { id: 'llm', label: 'IA Completa', sub: 'Chat LLM', icon: HiMiniBolt, color: 'purple', helpText: 'Genera una respuesta usando un modelo de lenguaje (LLM) con contexto de la conversación.' },
+    { id: 'knowledge_retrieval', label: 'Base Conocimiento', sub: 'RAG', icon: HiMiniSquare3Stack3D, color: 'teal', helpText: 'Busca información relevante en una base de conocimiento y la usa como contexto.' },
   ];
 
   const nodeColorStyles: Record<string, { border: string; icon: string }> = {
-    accent: { border: 'hover:border-accent-500', icon: 'group-hover:bg-accent-500 group-hover:text-white' },
+    emerald: { border: 'hover:border-emerald-400', icon: 'bg-emerald-500/10 text-emerald-500 group-hover:bg-emerald-500 group-hover:text-white' },
+    blue: { border: 'hover:border-blue-400', icon: 'bg-blue-500/10 text-blue-500 group-hover:bg-blue-500 group-hover:text-white' },
+    violet: { border: 'hover:border-violet-400', icon: 'bg-violet-500/10 text-violet-500 group-hover:bg-violet-500 group-hover:text-white' },
+    teal: { border: 'hover:border-teal-400', icon: 'bg-teal-500/10 text-teal-500 group-hover:bg-teal-500 group-hover:text-white' },
+    rose: { border: 'hover:border-rose-400', icon: 'bg-rose-500/10 text-rose-500 group-hover:bg-rose-500 group-hover:text-white' },
+    amber: { border: 'hover:border-amber-400', icon: 'bg-amber-500/10 text-amber-500 group-hover:bg-amber-500 group-hover:text-white' },
+    cyan: { border: 'hover:border-cyan-400', icon: 'bg-cyan-500/10 text-cyan-500 group-hover:bg-cyan-500 group-hover:text-white' },
+    sky: { border: 'hover:border-sky-400', icon: 'bg-sky-500/10 text-sky-500 group-hover:bg-sky-500 group-hover:text-white' },
+    slate: { border: 'hover:border-slate-400', icon: 'bg-slate-500/10 text-slate-500 group-hover:bg-slate-600 group-hover:text-white' },
+    orange: { border: 'hover:border-orange-400', icon: 'bg-orange-500/10 text-orange-500 group-hover:bg-orange-500 group-hover:text-white' },
+    red: { border: 'hover:border-red-400', icon: 'bg-red-500/10 text-red-500 group-hover:bg-red-500 group-hover:text-white' },
+    pink: { border: 'hover:border-pink-400', icon: 'bg-pink-500/10 text-pink-500 group-hover:bg-pink-500 group-hover:text-white' },
+    purple: { border: 'hover:border-purple-400', icon: 'bg-purple-500/10 text-purple-500 group-hover:bg-purple-500 group-hover:text-white' },
+    accent: { border: 'hover:border-accent-500', icon: 'bg-accent-500/10 text-accent-500 group-hover:bg-accent-500 group-hover:text-white' },
   };
 
   const renderNodeButton = (node: any) => {
-    const styles = nodeColorStyles[node.color] || { border: 'hover:border-accent-500', icon: 'group-hover:bg-accent-500 group-hover:text-white' };
+    const styles = nodeColorStyles[node.color] || nodeColorStyles.accent;
     return (
       <div key={node.id} className="relative">
         <button
@@ -457,6 +475,10 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
               defaultData.question = 'Por favor, ingresa tu número de celular:';
               defaultData.variableName = 'telefono';
               defaultData.validationType = 'phone';
+            } else if (node.id === 'notify_agent') {
+              defaultData.routeName = 'Nueva Ruta';
+              defaultData.alertMessage = 'El cliente ha ingresado a esta ruta del bot.';
+              defaultData.pauseBot = false;
             }
             const newNode = {
               id: `node_${Date.now()}`,
@@ -467,14 +489,14 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
             setNodes((nds) => nds.concat(newNode));
             pushToHistory();
           }}
-          className={`w-full flex flex-col items-center justify-center p-4 bg-white dark:bg-white/5 border border-slate-100 dark:border-white/10 rounded-2xl transition-all text-center group ${styles.border}`}
+          className={`w-full flex flex-col items-center justify-center p-3.5 bg-white dark:bg-white/5 border border-slate-100 dark:border-white/10 rounded-2xl transition-all text-center group hover:shadow-md ${styles.border}`}
         >
-          <div className={`p-3 rounded-2xl mb-3 transition-all shadow-lg relative bg-black dark:bg-slate-800 text-accent-500 ${styles.icon}`}>
+          <div className={`p-2.5 rounded-xl mb-2.5 transition-all shadow-sm relative ${styles.icon}`}>
             <node.icon className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-[10px] font-black text-slate-900 dark:text-white mb-1 uppercase tracking-widest">{node.label}</h3>
-            <p className="text-[8px] font-bold text-slate-400 uppercase tracking-tighter">{node.sub}</p>
+            <h3 className="text-[11px] font-bold text-slate-800 dark:text-white mb-0.5 tracking-tight">{node.label}</h3>
+            <p className="text-[9px] font-medium text-slate-400">{node.sub}</p>
           </div>
         </button>
 
@@ -730,7 +752,7 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
             fitView
             deleteKeyCode={null}
           >
-            <Background color="#94a3b8" variant={BackgroundVariant.Dots} gap={20} size={1} />
+            <Background color="#cbd5e1" variant={BackgroundVariant.Dots} gap={24} size={1.5} />
             {showMiniMap && (
               <MiniMap
                 nodeColor={(node) => {
@@ -738,15 +760,17 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                     trigger: '#10b981',
                     text: '#3b82f6',
                     interactive: '#8b5cf6',
-                    confirmation: '#10b981',
+                    confirmation: '#14b8a6',
                     media: '#f43f5e',
                     catalog: '#f59e0b',
                     capture: '#06b6d4',
-                    capture_phone: '#10b981',
+                    capture_phone: '#0ea5e9',
                     condition: '#f59e0b',
                     delay: '#64748b',
                     webhook: '#f97316',
                     handoff: '#ef4444',
+                    notify_agent: '#f59e0b',
+                    email: '#ec4899',
                     llm: '#7c3aed',
                     knowledge_retrieval: '#14b8a6',
                   };
@@ -757,15 +781,17 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                     trigger: '#059669',
                     text: '#2563eb',
                     interactive: '#7c3aed',
-                    confirmation: '#059669',
+                    confirmation: '#0d9488',
                     media: '#e11d48',
                     catalog: '#d97706',
                     capture: '#0891b2',
-                    capture_phone: '#059669',
+                    capture_phone: '#0284c7',
                     condition: '#d97706',
                     delay: '#475569',
                     webhook: '#ea580c',
                     handoff: '#dc2626',
+                    notify_agent: '#d97706',
+                    email: '#db2777',
                     llm: '#6d28d9',
                     knowledge_retrieval: '#0d9488',
                   };
@@ -903,13 +929,7 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                     <Dropdown
                       value={flowCategory}
                       onChange={(v) => setFlowCategory(v)}
-                      options={[
-                        { value: 'sales', label: 'Ventas' },
-                        { value: 'support', label: 'Soporte' },
-                        { value: 'marketing', label: 'Marketing' },
-                        { value: 'onboarding', label: 'Onboarding' },
-                        { value: 'other', label: 'Otro' },
-                      ]}
+                      options={BOT_CATEGORIES.map((cat) => ({ value: cat.value, label: cat.label }))}
                     />
                   </div>
                   <div>
@@ -964,7 +984,8 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                     <div className="flex items-center gap-3">
                       <div className="p-2 bg-accent-50 dark:bg-accent-900/20 rounded-xl">
                         {selectedNode.type === 'catalog' && <HiMiniStar className="w-4 h-4 text-accent-600" />}
-                        {selectedNode.type === 'trigger' && <Zap className="w-4 h-4 text-accent-600" />}
+                        {selectedNode.type === 'trigger' && <Zap className="w-4 h-4 text-emerald-500" />}
+                        {selectedNode.type === 'notify_agent' && <BellRing className="w-4 h-4 text-amber-500" />}
                         {selectedNode.type === 'text' && <HiMiniChatBubbleBottomCenterText className="w-4 h-4 text-accent-600" />}
                         {selectedNode.type === 'interactive' && <HiMiniSquare3Stack3D className="w-4 h-4 text-accent-600" />}
                         {selectedNode.type === 'confirmation' && <HiMiniCheckCircle className="w-4 h-4 text-accent-600" />}
@@ -1166,6 +1187,23 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                                   className="w-full px-4 py-2.5 bg-transparent text-xs font-bold text-slate-900 dark:text-white outline-none"
                                 />
                               </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const newBtns = (selectedNode.data.buttons || []).map((b: any, bIdx: number) =>
+                                    bIdx === idx ? { ...b, notifyAgent: !b.notifyAgent } : b
+                                  );
+                                  updateNodeData({ buttons: newBtns });
+                                }}
+                                className={`p-2 rounded-sm transition-all shrink-0 ${
+                                  btn.notifyAgent
+                                    ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                                    : 'text-slate-300 dark:text-slate-600 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-500/10'
+                                }`}
+                                title={btn.notifyAgent ? 'Notifica a un agente humano al elegir esta opción' : 'Notificar a agente humano si elige esta opción'}
+                              >
+                                <BellRing className="w-4 h-4" />
+                              </button>
                               <button
                                 onClick={() => {
                                   const newBtns = selectedNode.data.buttons.filter((_: any, i: number) => i !== idx);
@@ -1606,6 +1644,55 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                     </div>
                   )}
 
+                  {selectedNode.type === 'notify_agent' && (
+                    <div className="space-y-5 animate-in slide-in-from-right-4 duration-300">
+                      <div className="bg-amber-50 dark:bg-amber-500/10 p-5 rounded-xl border border-amber-200/70 dark:border-amber-700/40 text-center">
+                        <div className="w-12 h-12 bg-white dark:bg-slate-800 rounded-xl shadow-md flex items-center justify-center mx-auto mb-3 text-amber-500">
+                          <BellRing className="w-6 h-6" />
+                        </div>
+                        <h4 className="text-xs font-black uppercase tracking-tight text-amber-900 dark:text-amber-300 mb-1">Notificar a Agente Humano</h4>
+                        <p className="text-[11px] font-medium text-amber-700/80 dark:text-amber-400/80 leading-relaxed">
+                          Envía una alerta inmediata en el panel cuando el usuario entra a esta ruta.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-2 block">Nombre de la Ruta</label>
+                        <input
+                          type="text"
+                          value={selectedNode.data.routeName || ''}
+                          onChange={(e) => updateNodeData({ routeName: e.target.value })}
+                          placeholder="Ej: Ventas Mayoristas, Soporte VIP..."
+                          className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl text-sm font-medium outline-none border-2 border-transparent focus:border-amber-500 transition-all"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-2 block">Mensaje de Alerta para el Agente</label>
+                        <textarea
+                          value={selectedNode.data.alertMessage || ''}
+                          onChange={(e) => updateNodeData({ alertMessage: e.target.value })}
+                          placeholder="Ej: {{nombre}} seleccionó la ruta de cotización personalizada."
+                          className="w-full p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl text-sm outline-none border-2 border-transparent focus:border-amber-500 transition-all min-h-[100px]"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200/70 dark:border-slate-700">
+                        <div>
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">Pausar bot al notificar</span>
+                          <span className="text-[11px] text-slate-400">Si se desactiva, el bot sigue respondiendo</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updateNodeData({ pauseBot: !selectedNode.data.pauseBot })}
+                          className={`w-11 h-6 rounded-full relative transition-colors ${selectedNode.data.pauseBot ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'}`}
+                        >
+                          <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${selectedNode.data.pauseBot ? 'left-6' : 'left-1'}`} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {selectedNode.type === 'llm' && (
                     <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
                       <div className="bg-accent-50 dark:bg-accent-500/5 p-5 rounded-sm border border-accent-100 dark:border-accent-500/10 mb-6">
@@ -1863,6 +1950,47 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                           💡 El correo se enviará automáticamente cuando el flujo llegue a este nodo. Configura el servidor SMTP en Ajustes → Integraciones → Email.
                         </p>
                       </div>
+                    </div>
+                  )}
+
+                  {/* Notificar a agente humano al entrar a esta ruta */}
+                  {!['handoff', 'notify_agent', 'delay'].includes(selectedNode.type || '') && (
+                    <div className="pt-4 border-t border-slate-100 dark:border-slate-800/50 space-y-3">
+                      <div className="flex items-center justify-between p-3.5 bg-amber-50/60 dark:bg-amber-500/5 rounded-xl border border-amber-200/60 dark:border-amber-700/30">
+                        <div className="flex items-center gap-2.5">
+                          <BellRing className="w-4 h-4 text-amber-500 shrink-0" />
+                          <div>
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">Notificar agente humano</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">Alerta en tiempo real al entrar a este nodo</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updateNodeData({ notifyAgent: !selectedNode.data.notifyAgent })}
+                          className={`w-10 h-5 rounded-full relative transition-colors shrink-0 ${selectedNode.data.notifyAgent ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'}`}
+                        >
+                          <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full transition-all ${selectedNode.data.notifyAgent ? 'left-5' : 'left-0.5'}`} />
+                        </button>
+                      </div>
+
+                      {selectedNode.data.notifyAgent && (
+                        <div className="space-y-2.5 pl-1">
+                          <input
+                            type="text"
+                            value={selectedNode.data.notifyRouteName || ''}
+                            onChange={(e) => updateNodeData({ notifyRouteName: e.target.value })}
+                            placeholder="Nombre de ruta (ej: Soporte Técnico)"
+                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg text-xs font-medium outline-none border border-slate-200 dark:border-slate-700 focus:border-amber-500"
+                          />
+                          <input
+                            type="text"
+                            value={selectedNode.data.notifyMessage || ''}
+                            onChange={(e) => updateNodeData({ notifyMessage: e.target.value })}
+                            placeholder="Mensaje de alerta (opcional)"
+                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg text-xs font-medium outline-none border border-slate-200 dark:border-slate-700 focus:border-amber-500"
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
 

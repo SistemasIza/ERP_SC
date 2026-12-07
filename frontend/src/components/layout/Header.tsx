@@ -42,7 +42,6 @@ const SEARCH_ITEMS = [
   { label: 'Base de Conocimiento', path: '/knowledge-base', keywords: 'base conocimiento articulos guias' },
   { label: 'Notificaciones', path: '/notifications', keywords: 'notificaciones alertas avisos' },
   { label: 'Facturación', path: '/billing', keywords: 'facturacion billing' },
-  { label: 'Planes', path: '/billing/plans', keywords: 'planes precios suscripcion' },
   { label: 'Pagos', path: '/billing/payments', keywords: 'pagos metodos facturas' },
   { label: 'Uso', path: '/billing/usage', keywords: 'uso consumo recursos' },
   { label: 'Ajustes', path: '/settings', keywords: 'ajustes configuracion settings' },
@@ -131,7 +130,7 @@ export const Header = ({ onMenuClick }: HeaderProps) => {
     if (path.startsWith('/crm') || path.startsWith('/pipeline')) return { title: 'CRM / Pipeline', description: 'Visualiza y gestiona tu pipeline de ventas con tablero kanban.' };
     if (path.startsWith('/notifications')) return { title: 'Notificaciones', description: 'Centro de notificaciones del sistema. Configura alertas y preferencias.' };
     if (path.startsWith('/connections') || path.startsWith('/whatsapp-qr') || path.startsWith('/instagram-config') || path.startsWith('/facebook-config') || path.startsWith('/multi-whatsapp')) return { title: 'Conexiones', description: 'Conecta y administra tus canales de comunicación: WhatsApp, Instagram y Facebook Messenger.' };
-    if (path.startsWith('/billing')) return { title: 'Facturación', description: 'Gestiona planes de suscripción, métodos de pago y consume de la plataforma.' };
+    if (path.startsWith('/billing')) return { title: 'Facturación', description: 'Consulta los costos y el consumo real de tu organización.' };
     if (path.startsWith('/admin/staff')) return { title: 'Equipo', description: 'Gestiona los miembros de tu equipo, roles y permisos.' };
     if (path.startsWith('/superadmin/companies')) return { title: 'Todas las Empresas', description: 'Panel superadmin: visualiza y administra todas las empresas registradas.' };
     if (path.startsWith('/superadmin/business-metrics')) return { title: 'Métricas del Negocio', description: 'Métricas globales del negocio para superadministradores.' };

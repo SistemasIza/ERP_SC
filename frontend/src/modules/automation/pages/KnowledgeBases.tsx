@@ -5,6 +5,7 @@ import {
   Play
 } from 'lucide-react';
 import { Loader } from '../../../components/ui/Loader';
+import { PopupHeaderAccent } from '../../../components/ui/Modal';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { useNotifications } from '../../../contexts/NotificationContext';
 import { getKnowledgeBases, createKnowledgeBase, deleteKnowledgeBase, getKnowledgeDocuments, addDocument, deleteDocument, ragQuery } from '../../../services/api';
@@ -352,7 +353,8 @@ export const KnowledgeBases = () => {
 
       {showCreate && (
         <div className="fixed inset-0 z-[100000] bg-black/50 flex items-center justify-center" onClick={() => setShowCreate(false)}>
-          <div className="bg-white dark:bg-dark-card rounded-2xl shadow-2xl w-[420px] p-6" onClick={e => e.stopPropagation()}>
+          <div className="relative bg-white dark:bg-dark-card rounded-2xl shadow-2xl w-[420px] max-w-[calc(100vw-2rem)] p-6 overflow-hidden" onClick={e => e.stopPropagation()}>
+            <PopupHeaderAccent />
             <h2 className="font-black text-lg text-slate-900 dark:text-white mb-4">Nueva Base de Conocimiento</h2>
             <div className="space-y-4">
               <div>
@@ -382,7 +384,8 @@ export const KnowledgeBases = () => {
 
       {showAddDoc && selectedBase && (
         <div className="fixed inset-0 z-[100000] bg-black/50 flex items-center justify-center" onClick={() => setShowAddDoc(false)}>
-          <div className="bg-white dark:bg-dark-card rounded-2xl shadow-2xl w-[480px] p-6" onClick={e => e.stopPropagation()}>
+          <div className="relative bg-white dark:bg-dark-card rounded-2xl shadow-2xl w-[480px] max-w-[calc(100vw-2rem)] p-6 overflow-hidden" onClick={e => e.stopPropagation()}>
+            <PopupHeaderAccent />
             <h2 className="font-black text-lg text-slate-900 dark:text-white mb-4">Agregar Documento</h2>
             <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 rounded-lg p-1 mb-4">
               <button onClick={() => setDocTab('text')}

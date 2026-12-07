@@ -211,6 +211,23 @@ export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matc
           else setActiveNodeId(null);
         }, 1500);
 
+      } else if (node.type === 'notify_agent') {
+        const route = node.data.routeName || 'Ruta personalizada';
+        const alertMsg = node.data.alertMessage || 'El cliente ha ingresado a esta ruta.';
+        addMessage({
+          text: `🔔 Agente humano notificado (${route}): ${alertMsg}`,
+          sender: 'system',
+          type: 'handoff',
+          timestamp: ts,
+        });
+        if (node.data.pauseBot) {
+          setActiveNodeId(null);
+        } else {
+          const next = edges.find(e => e.source === nodeId);
+          if (next?.target) setTimeout(() => executeNode(next.target), 600);
+          else setActiveNodeId(null);
+        }
+
       } else if (node.type === 'handoff') {
         const msg = node.data.message || 'Un agente humano atenderá tu caso pronto.';
         addMessage({ text: msg, sender: 'bot', type: 'handoff', timestamp: ts });

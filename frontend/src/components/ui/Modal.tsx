@@ -20,8 +20,15 @@ const sizeClasses = {
   md: 'max-w-md',
   lg: 'max-w-lg',
   xl: 'max-w-xl',
-  full: 'max-w-4xl',
+  full: 'max-w-6xl',
 };
+
+export const PopupHeaderAccent = () => (
+  <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 z-20 h-1.5 overflow-hidden">
+    <div className="h-full w-full bg-gradient-to-r from-accent-500/70 via-accent-400 to-accent-500/70" />
+    <div className="absolute inset-x-1/4 top-0 h-px bg-accent-400/80" />
+  </div>
+);
 
 export const Modal = ({ open, onClose, title, subtitle, icon, children, footer, size = 'md', className, decorated = true }: ModalProps) => {
   useEffect(() => {
@@ -38,10 +45,10 @@ export const Modal = ({ open, onClose, title, subtitle, icon, children, footer, 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-hidden p-2 animate-in fade-in duration-200 sm:p-4">
       <div className="absolute inset-0 bg-black/60" onClick={onClose} />
       <div className={cn(
-        'relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full flex flex-col max-h-[90vh] overflow-hidden',
+        'relative flex max-h-[calc(100dvh-1rem)] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:max-h-[calc(100dvh-2rem)]',
         sizeClasses[size],
         className,
       )}>
@@ -61,58 +68,57 @@ export const Modal = ({ open, onClose, title, subtitle, icon, children, footer, 
           </>
         )}
 
-        {/* === TOP ACCENT STRIP === */}
-        <div className="relative z-10 shrink-0">
-          <div className="h-2 w-full bg-gradient-to-r from-accent-500 via-accent-400 to-accent-500 shadow-[0_0_20px_rgba(250,204,21,0.15)]" />
-          <div className="h-px w-full bg-gradient-to-r from-transparent via-accent-500/20 to-transparent" />
-        </div>
+        <PopupHeaderAccent />
 
         {/* === HEADER === */}
         {title && (
-          <div className="relative z-10">
-            {/* Subtle header background */}
-            <div className="absolute inset-0 bg-gradient-to-b from-accent-500/[0.02] to-transparent pointer-events-none" />
-            <div className="absolute top-0 right-0 w-32 h-32 bg-accent-500/5 blur-[60px] rounded-full pointer-events-none" />
+          <div className="relative z-10 shrink-0">
+            {decorated && (
+              <>
+                <div className="absolute inset-0 bg-gradient-to-b from-accent-500/[0.02] to-transparent pointer-events-none" />
+                <div className="absolute top-0 right-0 w-32 h-32 bg-accent-500/5 blur-[60px] rounded-full pointer-events-none" />
+              </>
+            )}
 
-            <div className="relative flex items-start justify-between gap-4 px-6 pt-5 pb-0">
-              <div className="flex items-start gap-3 min-w-0">
+            <div className="relative flex items-start justify-between gap-3 px-4 pt-4 sm:gap-4 sm:px-6 sm:pt-5">
+              <div className="flex min-w-0 items-start gap-3">
                 {icon && (
-                  <div className="shrink-0 mt-0.5 relative">
-                    {/* Icon glow */}
-                    <div className="absolute inset-0 bg-accent-500/20 blur-xl rounded-full" />
+                  <div className="relative mt-0.5 shrink-0">
+                    {decorated && <div className="absolute inset-0 rounded-full bg-accent-500/20 blur-xl" />}
                     {icon}
                   </div>
                 )}
                 <div className="min-w-0">
-                  <h3 className="text-lg font-black text-slate-900 dark:text-white truncate">{title}</h3>
-                  {subtitle && <p className="text-sm text-slate-500 mt-0.5">{subtitle}</p>}
+                  <h3 className="truncate text-base font-medium text-slate-900 dark:text-white sm:text-lg">{title}</h3>
+                  {subtitle && <p className="mt-0.5 text-xs leading-relaxed text-slate-500 sm:text-sm">{subtitle}</p>}
                 </div>
               </div>
-              <button onClick={onClose} className="shrink-0 p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
-                <X className="w-4 h-4" />
+              <button type="button" onClick={onClose} aria-label="Cerrar" className="shrink-0 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300">
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            {/* Decorative corner accent */}
-            <div className="absolute top-0 right-0 w-16 h-16 overflow-hidden pointer-events-none">
-              <div className="absolute top-0 right-0 w-8 h-8 bg-gradient-to-bl from-accent-500/10 to-transparent rounded-bl-full" />
-            </div>
+            {decorated && (
+              <div className="pointer-events-none absolute right-0 top-0 h-16 w-16 overflow-hidden">
+                <div className="absolute right-0 top-0 h-8 w-8 rounded-bl-full bg-gradient-to-bl from-accent-500/10 to-transparent" />
+              </div>
+            )}
           </div>
         )}
 
         {/* === SEPARATOR === */}
-        {title && <div className="relative z-10 mx-6 mt-4 mb-0 h-px bg-gradient-to-r from-accent-500/10 via-slate-200 dark:via-slate-700 to-accent-500/10" />}
+        {title && <div className="relative z-10 mx-4 mt-3 h-px shrink-0 bg-gradient-to-r from-accent-500/10 via-slate-200 to-accent-500/10 dark:via-slate-700 sm:mx-6 sm:mt-4" />}
 
         {/* === BODY === */}
-        <div className="relative z-10 p-6 overflow-y-auto custom-scrollbar flex-1 pt-5">
+        <div className="custom-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pt-4 sm:p-6 sm:pt-5">
           {children}
         </div>
 
         {/* === FOOTER === */}
         {footer && (
-          <div className="relative z-10">
-            {title && <div className="mx-6 h-px bg-gradient-to-r from-accent-500/10 via-slate-200 dark:via-slate-700 to-accent-500/10" />}
-            <div className="p-6 pt-4">
+          <div className="relative z-10 shrink-0">
+            {title && <div className="mx-4 h-px bg-gradient-to-r from-accent-500/10 via-slate-200 to-accent-500/10 dark:via-slate-700 sm:mx-6" />}
+            <div className="p-4 pt-3 sm:p-6 sm:pt-4">
               {footer}
             </div>
           </div>

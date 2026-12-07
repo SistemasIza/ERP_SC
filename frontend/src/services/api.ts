@@ -217,6 +217,11 @@ export const saveSticker = async (messageId: string) => {
   return response.data;
 };
 
+export const deleteSticker = async (stickerId: string) => {
+  const response = await api.delete(`/conversations/stickers/${encodeURIComponent(stickerId)}`);
+  return response.data;
+};
+
 export const getConversationMessages = async (
   id: string,
   options?: { markRead?: boolean; signal?: AbortSignal }
@@ -697,65 +702,6 @@ export const triggerWorkflows = async (event: any) => {
 };
 
 // Billing endpoints
-export const getPlans = async () => {
-  try {
-    const response = await api.get('/billing/plans');
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching plans:', error);
-    throw error;
-  }
-};
-
-export const getPlan = async (id: string) => {
-  try {
-    const response = await api.get(`/billing/plans/${id}`);
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching plan:', error);
-    throw error;
-  }
-};
-
-export const createSubscription = async (data: { tenantId: string; planId: string; cycle: string; trialDays?: number }) => {
-  try {
-    const response = await api.post('/billing/subscriptions', data);
-    return response.data;
-  } catch (error) {
-    console.error('Error creating subscription:', error);
-    throw error;
-  }
-};
-
-export const getSubscription = async (tenantId: string) => {
-  try {
-    const response = await api.get(`/billing/subscriptions/${tenantId}`);
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching subscription:', error);
-    throw error;
-  }
-};
-
-export const updateSubscription = async (id: string, updates: any) => {
-  try {
-    const response = await api.put(`/billing/subscriptions/${id}`, updates);
-    return response.data;
-  } catch (error) {
-    console.error('Error updating subscription:', error);
-    throw error;
-  }
-};
-
-export const cancelSubscription = async (id: string, cancelAtPeriodEnd: boolean = true) => {
-  try {
-    const response = await api.post(`/billing/subscriptions/${id}/cancel`, { cancelAtPeriodEnd });
-    return response.data;
-  } catch (error) {
-    console.error('Error cancelling subscription:', error);
-    throw error;
-  }
-};
 
 export const getInvoices = async (tenantId: string) => {
   try {
@@ -817,35 +763,12 @@ export const setDefaultPaymentMethod = async (id: string, tenantId: string) => {
   }
 };
 
-export const recordUsage = async (data: { tenantId: string; subscriptionId: string; metrics: any }) => {
+export const getUsage = async () => {
   try {
-    const response = await api.post('/billing/usage', data);
-    return response.data;
-  } catch (error) {
-    console.error('Error recording usage:', error);
-    throw error;
-  }
-};
-
-export const getUsage = async (tenantId: string, startDate?: Date, endDate?: Date) => {
-  try {
-    const params: any = {};
-    if (startDate) params.startDate = startDate.toISOString();
-    if (endDate) params.endDate = endDate.toISOString();
-    const response = await api.get(`/billing/usage/${tenantId}`, { params });
+    const response = await api.get('/billing/usage');
     return response.data;
   } catch (error) {
     console.error('Error fetching usage:', error);
-    throw error;
-  }
-};
-
-export const checkLimits = async (tenantId: string) => {
-  try {
-    const response = await api.get(`/billing/limits/${tenantId}`);
-    return response.data;
-  } catch (error) {
-    console.error('Error checking limits:', error);
     throw error;
   }
 };
@@ -1834,6 +1757,7 @@ export const createConnectionTemplate = async (connectionId: string, data: {
   category: string;
   language: string;
   components: any[];
+  parameter_format?: 'named' | 'positional';
 }) => {
   try {
     const response = await api.post(`/platform/connections/${connectionId}/templates`, data);
@@ -1854,6 +1778,115 @@ export const deleteConnectionTemplate = async (connectionId: string, templateNam
     console.error('Error deleting connection template:', error);
     throw error;
   }
+};
+
+export type ReportSource = 'conversations' | 'campaigns' | 'reminders' | 'leads';
+export type ReportMode = 'general' | 'specific';
+
+export interface ReportMetric {
+  label: string;
+  value: string | number;
+  hint?: string;
+}
+
+export interface ReportColumn {
+  key: string;
+  label: string;
+  type?: 'text' | 'number' | 'date' | 'datetime' | 'status' | 'tags';
+}
+
+export interface ReportSection {
+  key: string;
+  title: string;
+  description?: string;
+  columns: ReportColumn[];
+  rows: Record<string, any>[];
+}
+
+export interface GeneralReport {
+  mode: 'general';
+  source: ReportSource;
+  title: string;
+  description: string;
+  generatedAt: string;
+  filters: {
+    startDate: string;
+    endDate: string;
+    status: string;
+    channel: string;
+    search: string;
+  };
+  summary: ReportMetric[];
+  columns: ReportColumn[];
+  rows: Record<string, any>[];
+}
+
+export interface DetailReport {
+  mode: 'specific';
+  source: ReportSource;
+  title: string;
+  generatedAt: string;
+  entity: Record<string, any>;
+  summary: ReportMetric[];
+  sections: ReportSection[];
+}
+
+export interface ReportFilters {
+  startDate?: string;
+  endDate?: string;
+  status?: string;
+  channel?: string;
+  search?: string;
+}
+
+export const getGeneralReport = async (source: ReportSource, filters: ReportFilters = {}): Promise<GeneralReport> => {
+  const response = await api.get('/reports/general', { params: { source, ...filters } });
+  return response.data;
+};
+
+export const getReportDetail = async (source: ReportSource, id: string): Promise<DetailReport> => {
+  const response = await api.get(`/reports/${source}/${id}`);
+  return response.data;
+};
+
+const downloadReportExcel = async (url: string, params: Record<string, string>, fallbackName: string) => {
+  const response = await api.get(url, { params, responseType: 'blob' });
+  const disposition = response.headers['content-disposition'] || '';
+  const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const plainName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  let fileName = fallbackName;
+  try {
+    fileName = decodeURIComponent(encodedName || plainName || fallbackName);
+  } catch {
+    fileName = plainName || fallbackName;
+  }
+  const blob = new Blob([response.data], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const objectUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.URL.revokeObjectURL(objectUrl);
+};
+
+export const exportGeneralReportExcel = async (source: ReportSource, filters: ReportFilters = {}): Promise<void> => {
+  await downloadReportExcel(
+    '/reports/general',
+    { source, format: 'xlsx', ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== undefined)) },
+    `reporte_general_${source}.xlsx`,
+  );
+};
+
+export const exportSpecificReportExcel = async (source: ReportSource, id: string): Promise<void> => {
+  await downloadReportExcel(
+    `/reports/${source}/${id}`,
+    { format: 'xlsx' },
+    `reporte_especifico_${source}.xlsx`,
+  );
 };
 
 export default api;

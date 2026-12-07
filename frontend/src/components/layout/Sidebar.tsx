@@ -3,10 +3,10 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   LayoutDashboard, Users, MessageSquare, BarChart3,
-  MessageCircle as _MessageCircle, CreditCard, TrendingUp, QrCode, Store,
+  MessageCircle as _MessageCircle, TrendingUp, QrCode, Store,
   ChevronLeft, ChevronRight, ShieldAlert, BadgeInfo, ChevronDown,
   ShoppingBag, Tag,
-  Bot, Bell, CreditCard as PaymentIcon,
+  Bot, Bell,
   Activity, Globe, DollarSign, Database,
   Plus, Minus,
   Megaphone, Cloud
@@ -112,19 +112,10 @@ const sidebarGroups: SidebarGroup[] = [
   },
   {
     id: 'billing',
-    name: 'Facturación & Planes',
-    icon: PaymentIcon,
+    name: 'Uso & Consumo',
+    icon: Database,
     items: [
-      {
-        icon: PaymentIcon,
-        label: 'Facturación',
-        path: '/billing',
-        subItems: [
-          { label: 'Planes y Suscripciones', path: '/billing/plans', icon: CreditCard },
-          { label: 'Pagos', path: '/billing/payments', icon: DollarSign },
-          { label: 'Uso/Consumo', path: '/billing/usage', icon: Database },
-        ],
-      },
+      { icon: Database, label: 'Uso/Consumo', path: '/billing/usage' },
     ]
   },
   {
@@ -154,6 +145,9 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
   
   // Estado para los grupos abiertos (acordeón)
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set(['principal', 'crm', 'sales', 'automation', 'channels', 'admin', 'billing', 'superadmin']));
+
+  // Grupo con panel flotante visible cuando el sidebar está colapsado
+  const [hoveredGroup, setHoveredGroup] = useState<{ id: string; top: number; left: number } | null>(null);
 
   // Filtrar grupos e ítems visibles según el rol del usuario
   const getVisibleGroups = (): SidebarGroup[] => {
@@ -197,6 +191,7 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
   const toggleCollapsed = () => {
     const next = !collapsed;
     setCollapsed(next);
+    setHoveredGroup(null);
     localStorage.setItem('sidebar-collapsed', String(next));
     onCollapsedChange?.(next);
   };
@@ -237,6 +232,42 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
     return false;
   };
 
+  // Renderiza recursivamente las opciones del panel flotante (categoría colapsada)
+  const renderFlyoutItems = (items: SubMenuItem[], depth = 0) => (
+    <div className={depth > 0 ? 'mt-0.5 ml-2 pl-2 border-l border-white/10 space-y-0.5' : 'space-y-0.5'}>
+      {items.map((item) => {
+        const ItemIcon = item.icon;
+        const isActive = location.pathname === item.path;
+
+        return (
+          <div key={item.path}>
+            <Link
+              to={item.path}
+              onClick={() => {
+                setHoveredGroup(null);
+                onMobileClose?.();
+              }}
+              className={`flex items-center gap-2 px-2 py-1.5 rounded-lg transition-colors ${
+                isActive
+                  ? 'bg-orange-500/15 text-orange-400 font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10 font-medium'
+              }`}
+            >
+              {ItemIcon ? (
+                <ItemIcon className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              ) : (
+                <span className="w-1 h-1 rounded-full bg-slate-500 shrink-0" />
+              )}
+              <span className="text-xs truncate">{item.label}</span>
+            </Link>
+
+            {item.subItems?.length ? renderFlyoutItems(item.subItems, depth + 1) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   const sidebarContent = (mobile: boolean) => (
     <>
       {/* ===== BRANDING / TITLE ===== */}
@@ -273,7 +304,10 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
       <div className="mx-3 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
 
       {/* ===== NAVIGATION (GRUPOS UNIFICADOS) ===== */}
-      <nav className="flex-1 px-2 py-3 overflow-y-auto overflow-x-hidden custom-scrollbar space-y-3">
+      <nav
+        className="flex-1 px-2 py-3 overflow-y-auto overflow-x-hidden custom-scrollbar space-y-3"
+        onScroll={() => setHoveredGroup(null)}
+      >
         {visibleGroups.map((group) => {
           const GroupIcon = group.icon;
           const isGroupOpen = openGroups.has(group.id);
@@ -321,35 +355,53 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
                   </button>
                 </div>
               ) : (
-                /* Encabezado en modo colapsado */
-                <div className="relative group/header flex justify-center py-1">
-                  <div className={`p-1.5 rounded-lg transition-colors ${isGroupActive ? 'bg-orange-500/20 text-orange-400' : 'text-slate-500 hover:text-white hover:bg-white/10'}`}>
-                    <GroupIcon className="w-4 h-4" />
+                /* Modo colapsado: solo íconos de categoría + panel flotante al hacer hover */
+                <div
+                  className="flex justify-center py-1"
+                  onMouseEnter={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const panelHeight = 280;
+                    const top = Math.max(8, Math.min(rect.top, window.innerHeight - panelHeight));
+                    setHoveredGroup({ id: group.id, top, left: rect.right });
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredGroup(prev => (prev?.id === group.id ? null : prev));
+                  }}
+                >
+                  <div
+                    title={group.name}
+                    className={`relative flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 cursor-pointer ${
+                      isGroupActive || hoveredGroup?.id === group.id
+                        ? 'bg-orange-500/15 text-orange-400 ring-1 ring-orange-500/20'
+                        : 'text-slate-500 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <GroupIcon className="w-[18px] h-[18px]" />
+                    {isGroupActive && (
+                      <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-4 bg-orange-400 rounded-r-full" />
+                    )}
                   </div>
-                  <div className="pointer-events-none group-hover/header:pointer-events-auto absolute left-full ml-3 top-0 bg-[#1a1a1a] text-white rounded-xl shadow-2xl p-2.5 w-48 border border-white/10 opacity-0 group-hover/header:opacity-100 transition-all duration-200 z-50">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-orange-400 mb-1.5 border-b border-white/10 pb-1 flex items-center gap-1.5">
-                      <GroupIcon className="w-3 h-3" />
-                      {group.name}
-                    </p>
-                    <div className="space-y-1">
-                      {group.items.map(item => (
-                        <Link
-                          key={item.path}
-                          to={item.path}
-                          className="flex items-center gap-2 px-2 py-1 rounded text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
-                        >
-                          <item.icon className="w-3.5 h-3.5 text-slate-400" />
-                          <span className="truncate">{item.label}</span>
-                        </Link>
-                      ))}
+
+                  {hoveredGroup?.id === group.id && (
+                    <div
+                      className="fixed z-[100] pl-3"
+                      style={{ top: hoveredGroup.top, left: hoveredGroup.left }}
+                    >
+                      <div className="w-56 max-h-[70vh] overflow-y-auto custom-scrollbar rounded-xl border border-white/10 bg-[#1a1a1a] p-2 shadow-2xl">
+                        <p className="flex items-center gap-1.5 px-2 pb-1.5 mb-1.5 border-b border-white/10 text-[10px] font-black uppercase tracking-widest text-orange-400">
+                          <GroupIcon className="w-3 h-3" />
+                          {group.name}
+                        </p>
+                        {renderFlyoutItems(group.items)}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
 
-              {/* Ítems del Grupo */}
-              {(isGroupOpen || sideCollapsed) && (
-                <div className={`${sideCollapsed ? 'space-y-1' : 'pl-1 space-y-0.5 border-l-2 border-white/10 ml-2 mt-0.5'}`}>
+              {/* Ítems del Grupo (solo en modo expandido) */}
+              {!sideCollapsed && isGroupOpen && (
+                <div className="pl-1 space-y-0.5 border-l-2 border-white/10 ml-2 mt-0.5">
                   {group.items.map((item) => {
                     const Icon = item.icon;
                     const isActive = location.pathname === item.path;

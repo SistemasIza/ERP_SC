@@ -368,7 +368,7 @@ class WhatsAppQRService {
       }));
 
       if (options?.showBackButton && rows.length < 10) {
-        rows.push({ title: options?.backButtonLabel || '↩ Volver', rowId: 'btn_back', description: undefined });
+        rows.push({ title: options?.backButtonLabel || 'Volver', rowId: 'btn_back', description: undefined });
       }
 
       const sections: any[] = [];

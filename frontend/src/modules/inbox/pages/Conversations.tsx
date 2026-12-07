@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getConversations, getConversationMessages, getConversationMessageUpdates, deleteConversation, deleteUser, getCatalogs, getTeamUsers, assignAgentToConversation, updateConversationTags, updateConversationLead, getStickerLibrary, saveSticker } from '../../../services/api';
+import { getConversations, getConversationMessages, getConversationMessageUpdates, deleteConversation, deleteUser, getCatalogs, getTeamUsers, assignAgentToConversation, updateConversationTags, updateConversationLead, getStickerLibrary, saveSticker, deleteSticker } from '../../../services/api';
+import { flowService, FlowBot } from '../../../services/flowService';
 import api from '../../../services/api';
 import {
   Check, CheckCheck, Send, Search, Filter, Users, MoreVertical, Smile, Paperclip, Mic, Star, MessageCircle, Trash2, ChevronLeft, ChevronRight, ChevronDown, Store, Package, X, Bell, BellOff, Shield, Plus, Cloud, QrCode, Bot, User, MapPin, Download, Sticker, Camera, Video, Tag
@@ -11,6 +12,7 @@ import { Dropdown } from '../../../components/ui/Dropdown';
 import { Loader } from '../../../components/ui/Loader';
 import { AnimatedButton } from '../../../components/ui/AnimatedButton';
 import { Modal } from '../../../components/ui/Modal';
+import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { useNotifications } from '../../../contexts/NotificationContext';
 
 const CONVERSATIONS_PAGE_SIZE = 30;
@@ -52,9 +54,9 @@ const MessageStatus = ({ status }: { status?: string }) => {
   const color = statusColors[status || 'sent'] || statusColors.sent;
   const label = status === 'read' ? 'Leído'
     : status === 'delivered' ? 'Entregado'
-    : status === 'error' ? 'Error'
-    : status === 'sending' ? 'Enviando'
-    : 'Enviado';
+      : status === 'error' ? 'Error'
+        : status === 'sending' ? 'Enviando'
+          : 'Enviado';
 
   if (status === 'error') return <span title={label} className={`text-[9px] font-bold ${color}`}>Error</span>;
   if (status === 'sending') return <span title={label} className={`text-[9px] font-bold ${color}`}>...</span>;
@@ -68,15 +70,15 @@ const PreviewIcon = ({ kind }: { kind: 'image' | 'video' | 'audio' | 'document' 
   if (!kind) return null;
   const Icon = kind === 'image' ? Camera
     : kind === 'video' ? Video
-    : kind === 'audio' ? Mic
-    : kind === 'document' ? Paperclip
-    : kind === 'location' ? MapPin
-    : kind === 'sticker' ? Sticker
-    : User;
+      : kind === 'audio' ? Mic
+        : kind === 'document' ? Paperclip
+          : kind === 'location' ? MapPin
+            : kind === 'sticker' ? Sticker
+              : User;
   return <Icon className="w-3 h-3 shrink-0" />;
 };
 
-const StickerMedia = ({ url, isMe }: { url: string; isMe: boolean }) => {
+const StickerMedia = ({ url, isMe, onOpen }: { url: string; isMe: boolean; onOpen: () => void }) => {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => setFailed(false), [url]);
@@ -92,27 +94,52 @@ const StickerMedia = ({ url, isMe }: { url: string; isMe: boolean }) => {
 
   return (
     <div className={`-mx-5 -mt-3 mb-2 rounded-t-2xl px-4 py-3 flex justify-center ${isMe ? 'bg-gray-50 dark:bg-white/5' : 'bg-white/15'}`}>
-      <img
-        src={url}
-        alt="Sticker"
-        className="w-40 h-40 max-w-full object-contain"
-        onError={() => setFailed(true)}
-      />
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label="Abrir sticker"
+        className="rounded-xl cursor-zoom-in transition-transform hover:scale-[1.02] focus:outline-none focus:ring-2 focus:ring-accent-400/60"
+      >
+        <img
+          src={url}
+          alt="Sticker"
+          className="w-40 h-40 max-w-full object-contain"
+          onError={() => setFailed(true)}
+        />
+      </button>
     </div>
   );
 };
 
 const BotStatusIndicator = ({ conv, sizeClass = 'w-3.5 h-3.5' }: { conv: any; sizeClass?: string }) => {
   const state = conv?.contactId?.bot_state || conv?.contactId?.botState || conv?.botState;
-  const status = state === 'handoff' ? 'handoff' : typeof state === 'string' && state.startsWith('capture_') ? 'capture' : 'active';
-  const icon = status === 'handoff' ? <User className={`${sizeClass} text-red-500`} />
-    : status === 'capture' ? <Bot className={`${sizeClass} text-red-500`} />
-    : <Bot className={`${sizeClass} text-yellow-400`} />;
-  const label = status === 'handoff' ? 'Agente humano atendiendo' : status === 'capture' ? 'Bot en pausa' : 'Bot atendiendo';
+  const flowStatus = conv?.contactId?.bot_status || conv?.contactId?.flowStatus || conv?.flowStatus;
+
+  const isHandoff = state === 'handoff' || flowStatus === 'handoff';
+  const isWaiting = !isHandoff && (
+    flowStatus === 'waiting' ||
+    (typeof state === 'string' && (state.startsWith('capture_') || state.startsWith('confirmation_')))
+  );
+  const isCompleted = !isHandoff && !isWaiting && flowStatus === 'completed';
+
+  const icon = isHandoff
+    ? <User className={`${sizeClass} text-red-500`} />
+    : isWaiting
+      ? <Bot className={`${sizeClass} text-amber-500`} />
+      : isCompleted
+        ? <Bot className={`${sizeClass} text-emerald-500`} />
+        : <Bot className={`${sizeClass} text-slate-400`} />;
+  const label = isHandoff
+    ? 'Agente humano atendiendo'
+    : isWaiting
+      ? 'Bot atendiendo'
+      : isCompleted
+        ? 'Bot completó la atención'
+        : 'Bot inactivo';
   return (
-    <span className="relative group inline-flex items-center shrink-0">
+    <span className="relative group/botstatus inline-flex items-center shrink-0">
       {icon}
-      <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 whitespace-nowrap bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-[9px] font-bold px-2 py-1 rounded-md shadow-lg opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+      <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 whitespace-nowrap bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-[9px] font-bold px-2 py-1 rounded-md shadow-lg opacity-0 group-hover/botstatus:opacity-100 transition-opacity duration-150">
         {label}
       </span>
     </span>
@@ -263,7 +290,47 @@ export const Conversations = () => {
   const [filterChannel, setFilterChannel] = useState('all');
   const [pendingChatsCount, setPendingChatsCount] = useState(0);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [isBotMenuOpen, setIsBotMenuOpen] = useState(false);
+  const [flows, setFlows] = useState<FlowBot[]>([]);
+  const [loadingFlows, setLoadingFlows] = useState(false);
+  const [togglingFlowId, setTogglingFlowId] = useState<string | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const activeBotsCount = useMemo(
+    () => flows.filter((f) => f.status === 'active').length,
+    [flows]
+  );
+
+  const loadFlows = useCallback(async () => {
+    try {
+      setLoadingFlows(true);
+      const data = await flowService.getFlows();
+      setFlows(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Error loading bots/flows:', err);
+    } finally {
+      setLoadingFlows(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadFlows();
+  }, [loadFlows]);
+
+  const handleToggleBotFlow = async (flow: FlowBot) => {
+    if (togglingFlowId) return;
+    const newStatus = flow.status === 'active' ? 'inactive' : 'active';
+    setTogglingFlowId(flow.id);
+    setFlows((prev) => prev.map((f) => (f.id === flow.id ? { ...f, status: newStatus } : f)));
+    try {
+      await flowService.updateFlow(flow.id, { status: newStatus });
+    } catch (err) {
+      console.error('Error toggling bot status:', err);
+      setFlows((prev) => prev.map((f) => (f.id === flow.id ? { ...f, status: flow.status } : f)));
+    } finally {
+      setTogglingFlowId(null);
+    }
+  };
+
   const [isChatMenuOpen, setIsChatMenuOpen] = useState(false);
   const [hasMoreConversations, setHasMoreConversations] = useState(true);
   const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
@@ -409,6 +476,7 @@ export const Conversations = () => {
         conversation.hasReplied,
         conversation.status,
         conversation.botState,
+        conversation.flowStatus,
         conversation.assignedTo,
         conversation.contactId?.name,
         conversation.contactId?.tags,
@@ -421,7 +489,7 @@ export const Conversations = () => {
       lastConversationsHash.current = newHash;
       setConversations(current => {
         const merged = new Map(current.map(conversation => [conversation._id, conversation]));
-        page.forEach(conversation => merged.set(conversation._id, conversation));
+        page.forEach((conversation: any) => merged.set(conversation._id, conversation));
         return Array.from(merged.values()).sort((a, b) =>
           new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()
         );
@@ -1155,6 +1223,9 @@ export const Conversations = () => {
   const [loadingStickers, setLoadingStickers] = useState(false);
   const [stickerLibraryError, setStickerLibraryError] = useState('');
   const [savingStickerMessageId, setSavingStickerMessageId] = useState<string | null>(null);
+  const [stickerViewerMessageId, setStickerViewerMessageId] = useState<string | null>(null);
+  const [stickerDeleteTarget, setStickerDeleteTarget] = useState<any | null>(null);
+  const [deletingSticker, setDeletingSticker] = useState(false);
 
   const handleEmojiSelect = (emoji: string) => {
     setMessageText(prev => prev + emoji);
@@ -1172,8 +1243,8 @@ export const Conversations = () => {
     const localUrl = URL.createObjectURL(file);
     const mediaType = file.type.startsWith('image/') ? 'image'
       : file.type.startsWith('video/') ? 'video'
-      : file.type.startsWith('audio/') ? 'audio'
-      : 'document';
+        : file.type.startsWith('audio/') ? 'audio'
+          : 'document';
 
     setSending(true);
 
@@ -1303,11 +1374,11 @@ export const Conversations = () => {
 
         // If it's a media message without a text body
         if (parsed.url || parsed.imageMessage || parsed.videoMessage || parsed.documentMessage || parsed.media) return '';
-        
+
         // Fallback for simple single-key objects from bot
         const keys = Object.keys(parsed);
         if (keys.length === 1 && typeof parsed[keys[0]] === 'string') {
-            return parsed[keys[0]];
+          return parsed[keys[0]];
         }
       }
 
@@ -1386,6 +1457,39 @@ export const Conversations = () => {
       });
     } finally {
       setSavingStickerMessageId(null);
+    }
+  };
+
+  const handleDeleteSticker = async () => {
+    const target = stickerDeleteTarget;
+    if (!target || deletingSticker) return;
+
+    setDeletingSticker(true);
+    try {
+      await deleteSticker(target.id);
+      setStickerLibrary(prev => prev.filter(sticker => sticker.id !== target.id));
+      setMessages(prev => prev.map(current => {
+        const parsed = parseContentObject(current.content);
+        if (parsed?.sticker_library_url !== target.url) return current;
+        const content = { ...parsed };
+        delete content.sticker_library_url;
+        delete content.sticker_library_saved_at;
+        return { ...current, content: JSON.stringify(content) };
+      }));
+      setStickerDeleteTarget(null);
+      addNotification({
+        type: 'success',
+        title: 'Sticker eliminado',
+        message: 'Se eliminó de tu biblioteca. El mensaje original se conserva en el chat.',
+      });
+    } catch (error: any) {
+      addNotification({
+        type: 'error',
+        title: 'Error',
+        message: error.response?.data?.error || 'No se pudo eliminar el sticker.',
+      });
+    } finally {
+      setDeletingSticker(false);
     }
   };
 
@@ -1501,7 +1605,7 @@ export const Conversations = () => {
       }
       // Mostrar la opción automática "↩ Volver" cuando el bot la incluye
       if (parsed?.buttonMapping?.btn_back && !buttons.some((b) => b.id === 'btn_back')) {
-        buttons.push({ id: 'btn_back', text: '↩ Volver' });
+        buttons.push({ id: 'btn_back', text: 'Volver' });
       }
       return buttons;
     } catch {
@@ -1565,6 +1669,12 @@ export const Conversations = () => {
     buttons: parseButtons(message.content),
     numericButtons: isNumericButtons(message.content),
   })), [messages]);
+
+  const stickerViewerMessage = stickerViewerMessageId
+    ? messages.find(message => message._id === stickerViewerMessageId)
+    : null;
+  const stickerViewerMedia = getMessageMedia(stickerViewerMessage?.content);
+  const stickerViewerSaved = Boolean(parseContentObject(stickerViewerMessage?.content)?.sticker_library_url);
 
   const chatSearchResults = useMemo(() => {
     const term = chatSearchTerm.trim().toLowerCase();
@@ -1713,7 +1823,7 @@ export const Conversations = () => {
       (pos) => {
         liveLocationLastRef.current = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
       },
-      () => {},
+      () => { },
       { enableHighAccuracy: true, maximumAge: 5000 }
     );
     setLiveLocationActive(true);
@@ -1755,8 +1865,12 @@ export const Conversations = () => {
   // Estado del bot para este contacto: 'handoff' | 'capture' | 'active'
   const getBotStatus = (conv: any): 'handoff' | 'capture' | 'active' => {
     const state = conv?.contactId?.bot_state || conv?.contactId?.botState || conv?.botState;
-    if (state === 'handoff') return 'handoff';
-    if (typeof state === 'string' && state.startsWith('capture_')) return 'capture';
+    const flowStatus = conv?.contactId?.flowStatus || conv?.flowStatus;
+    if (state === 'handoff' || flowStatus === 'handoff') return 'handoff';
+    if (
+      flowStatus === 'waiting' ||
+      (typeof state === 'string' && (state.startsWith('capture_') || state.startsWith('confirmation_')))
+    ) return 'capture';
     return 'active';
   };
 
@@ -1778,10 +1892,10 @@ export const Conversations = () => {
       // Actualizar de inmediato el listado y el header (el bot queda "atendiendo" → amarillo)
       setConversations(prev => prev.map(c =>
         c._id === selectedConv._id
-          ? { ...c, botState: 'main_menu', contactId: { ...(c.contactId || {}), bot_state: null, botState: null } }
+          ? { ...c, botState: 'main_menu', flowStatus: null, contactId: { ...(c.contactId || {}), bot_state: null, botState: null, flowStatus: null } }
           : c
       ));
-      setSelectedConv({ ...selectedConv, botState: 'main_menu', bot_state: null, contactId: { ...(selectedConv.contactId || {}), bot_state: null, botState: null } });
+      setSelectedConv({ ...selectedConv, botState: 'main_menu', bot_state: null, flowStatus: null, contactId: { ...(selectedConv.contactId || {}), bot_state: null, botState: null, flowStatus: null } });
     } catch (err) {
       addNotification({ type: 'error', title: 'Error', message: 'No se pudo reactivar el bot.' });
     }
@@ -1933,19 +2047,92 @@ export const Conversations = () => {
                 <Plus className="w-4 h-4" />
               </button>
 
-              <button
-                onClick={() => {
-                  setFilterStatus(filterStatus === 'groups' ? 'all' : 'groups');
-                }}
-                className={`w-10 h-10 flex items-center justify-center rounded-xl transition-all ${filterStatus === 'groups' ? 'text-accent-500 bg-accent-500/10 shadow-[0_0_10px_rgba(249,115,22,0.2)]' : 'text-gray-400 hover:text-accent-500 hover:bg-accent-500/10'}`}
-                title={filterStatus === 'groups' ? "Viendo solo grupos" : "Filtrar por grupos"}
-              >
-                <Users className="w-4 h-4" />
-              </button>
+              <div className="relative">
+                <button
+                  onClick={() => {
+                    const next = !isBotMenuOpen;
+                    setIsBotMenuOpen(next);
+                    setIsFilterOpen(false);
+                    setIsMenuOpen(false);
+                    if (next) loadFlows();
+                  }}
+                  className={`relative w-10 h-10 flex items-center justify-center rounded-xl transition-all ${
+                    isBotMenuOpen || activeBotsCount > 0
+                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                      : 'text-gray-400 hover:text-accent-500 hover:bg-accent-500/10'
+                  }`}
+                  title="Seleccionar bots activos"
+                >
+                  <Bot className="w-4 h-4" />
+                  {activeBotsCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center shadow-sm">
+                      {activeBotsCount}
+                    </span>
+                  )}
+                </button>
+
+                {isBotMenuOpen && (
+                  <div className="absolute top-full right-0 mt-2 w-72 bg-white dark:bg-dark-card rounded-2xl shadow-2xl border border-gray-100 dark:border-white/10 py-2 z-50 animate-in fade-in zoom-in-95 duration-200">
+                    <div className="px-3.5 py-2 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
+                      <div>
+                        <p className="text-[10px] font-black text-gray-800 dark:text-white uppercase tracking-wider">Bots Activos</p>
+                        <p className="text-[10px] text-gray-400">Activa o desactiva flujos</p>
+                      </div>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                        {activeBotsCount}/{flows.length}
+                      </span>
+                    </div>
+
+                    <div className="max-h-64 overflow-y-auto py-1">
+                      {loadingFlows && flows.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-gray-400">Cargando bots...</div>
+                      ) : flows.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-gray-400">No hay flujos creados</div>
+                      ) : (
+                        flows.map((flow) => {
+                          const isActive = flow.status === 'active';
+                          const isBusy = togglingFlowId === flow.id;
+                          return (
+                            <button
+                              key={flow.id}
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggleBotFlow(flow)}
+                              className="w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors text-left disabled:opacity-60"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold text-gray-800 dark:text-gray-100 truncate">
+                                  {flow.name}
+                                </p>
+                                <p className="text-[10px] text-gray-400 truncate">
+                                  {flow.triggers && flow.triggers.length > 0
+                                    ? `Triggers: ${flow.triggers.slice(0, 3).join(', ')}`
+                                    : 'Sin palabras clave'}
+                                </p>
+                              </div>
+                              <div
+                                className={`w-9 h-5 rounded-full relative transition-colors shrink-0 ${
+                                  isActive ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-700'
+                                }`}
+                              >
+                                <div
+                                  className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${
+                                    isActive ? 'left-4' : 'left-0.5'
+                                  }`}
+                                />
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <div className="relative">
                 <button
-                  onClick={() => { setIsFilterOpen(!isFilterOpen); setIsMenuOpen(false); }}
+                  onClick={() => { setIsFilterOpen(!isFilterOpen); setIsBotMenuOpen(false); setIsMenuOpen(false); }}
                   className={`w-10 h-10 flex items-center justify-center rounded-xl transition-all ${isFilterOpen ? 'text-accent-500 bg-accent-500/10' : 'text-gray-400 hover:text-accent-500 hover:bg-accent-500/10'}`}
                 >
                   <Filter className="w-4 h-4" />
@@ -1957,8 +2144,7 @@ export const Conversations = () => {
                     </div>
                     {[
                       { id: 'all', label: 'Todos', icon: MessageCircle },
-                      { id: 'unread', label: 'No leídos', icon: Star },
-                      { id: 'groups', label: 'Grupos', icon: Users }
+                      { id: 'unread', label: 'No leídos', icon: Star }
                     ].map(f => (
                       <button
                         key={f.id}
@@ -2088,6 +2274,7 @@ export const Conversations = () => {
                       <div className={`w-4 h-4 rounded flex items-center justify-center text-white shrink-0 ${channelBadge.color}`} title={channelBadge.label}>
                         {ChannelIcon ? <ChannelIcon className="w-2.5 h-2.5" /> : <span className="text-[8px] font-bold">T</span>}
                       </div>
+                      <BotStatusIndicator conv={conv} sizeClass="w-3.5 h-3.5" />
                       {Array.from(new Set([...(conv.tags || []), ...(contact.tags || [])].map((t: any) => String(t ?? '').trim()).filter(Boolean))).map((tag: string, i: number) => (
                         <span key={`${tag}-${i}`} className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider shrink-0 ${getTagColor(tag)}`}>
                           {tag}
@@ -2103,9 +2290,14 @@ export const Conversations = () => {
                   </div>
 
                   <div className="flex justify-between items-center">
-                    <p className={`text-[12px] truncate w-full pr-4 flex items-center gap-1 min-w-0 ${isSelected ? 'text-gray-600 dark:text-gray-400' : 'text-gray-400 dark:text-gray-500'}`}>
+                    <p className={`text-[12px] truncate w-full pr-4 flex items-center gap-1 min-w-0 relative group/msgprev ${isSelected ? 'text-gray-600 dark:text-gray-400' : 'text-gray-400 dark:text-gray-500'}`}>
                       <PreviewIcon kind={preview.kind} />
                       <span className="truncate">{preview.text || 'Sin mensajes'}</span>
+                      {preview.text && preview.text !== 'Sin mensajes' && (
+                        <span className="pointer-events-none absolute left-0 top-full mt-1.5 z-50 w-72 max-w-[calc(100vw-6rem)] bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-[11px] font-medium px-3 py-2 rounded-xl shadow-xl opacity-0 group-hover/msgprev:opacity-100 transition-opacity duration-150 whitespace-pre-wrap break-words max-h-48 overflow-y-auto">
+                          {preview.text}
+                        </span>
+                      )}
                     </p>
 
                     <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -2315,146 +2507,146 @@ export const Conversations = () => {
                       </div>
                     </div>
                   </div>
-                  
+
                   <div className="flex items-center gap-4 relative">
                     <div className="flex items-center gap-1.5">
-                        <BotStatusIndicator conv={selectedConv} sizeClass="w-4 h-4" />
-                        <span className="text-[9px] font-bold uppercase tracking-widest text-gray-400">Atendido:</span>
-                        <div className="relative">
-                          <button
-                            onClick={() => setIsAssignOpen(!isAssignOpen)}
-                            className="flex items-center gap-1.5 text-[10px] font-bold text-gray-900 dark:text-white dark:bg-white/5 px-2.5 py-1 rounded-lg border border-gray-100 dark:border-white/10 hover:border-accent-500/50 hover:bg-white dark:hover:bg-white/10 transition-all shadow-sm"
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                            {selectedConv.assignedAgent?.name || (selectedConv.assignedTo ? getAgentName(systemAgents.find(a => a.id === selectedConv.assignedTo)) : 'Sin asignar')}
-                            <ChevronDown className="w-3.5 h-3.5 opacity-50" />
-                          </button>
-                          {isAssignOpen && (
-                            <>
-                              <div className="fixed inset-0 z-40" onClick={() => setIsAssignOpen(false)}></div>
-                              <div className="absolute right-0 top-full mt-2 w-48 bg-white dark:bg-dark-card border border-gray-100 dark:border-white/5 rounded-xl shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-                                <div className="px-3 py-2 border-b border-gray-100 dark:border-white/5 dark:bg-white/5">
-                                  <span className="text-[9px] font-black uppercase text-gray-400 tracking-widest">Asignar a:</span>
-                                </div>
-                                <div className="py-1 max-h-64 overflow-y-auto custom-scrollbar">
-                                  {assignLoading && <div className="px-4 py-2 text-xs text-gray-400">Cargando...</div>}
-                                  {!assignLoading && systemAgents.length === 0 && (
-                                    <div className="px-4 py-2 text-xs text-gray-400">No hay agentes disponibles</div>
-                                  )}
-                                  {systemAgents.map(agent => (
-                                    <button
-                                      key={agent.id}
-                                      onClick={() => handleAssignAgent(agent.id)}
-                                      className={`w-full text-left px-4 py-2.5 text-xs hover:bg-gray-50 dark:hover:bg-white/5 transition-colors font-bold ${(selectedConv.assignedTo === agent.id || selectedConv.assignedAgent?.id === agent.id)
-                                        ? 'text-accent-500 bg-accent-500/5'
-                                        : 'text-gray-700 dark:text-gray-300'
-                                        }`}
-                                    >
-                                      {getAgentName(agent)}
-                                    </button>
-                                  ))}
-                                </div>
-                                {selectedConv.assignedTo && (
-                                  <>
-                                    <div className="border-t border-gray-100 dark:border-white/5" />
-                                    <button
-                                      onClick={handleUnassignAgent}
-                                      className="w-full text-left px-4 py-2.5 text-xs font-bold text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
-                                    >
-                                      Quitar asignación
-                                    </button>
-                                  </>
+                      <BotStatusIndicator conv={selectedConv} sizeClass="w-4 h-4" />
+                      <span className="text-[9px] font-bold uppercase tracking-widest text-gray-400">Atendido:</span>
+                      <div className="relative">
+                        <button
+                          onClick={() => setIsAssignOpen(!isAssignOpen)}
+                          className="flex items-center gap-1.5 text-[10px] font-bold text-gray-900 dark:text-white dark:bg-white/5 px-2.5 py-1 rounded-lg border border-gray-100 dark:border-white/10 hover:border-accent-500/50 hover:bg-white dark:hover:bg-white/10 transition-all shadow-sm"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                          {selectedConv.assignedAgent?.name || (selectedConv.assignedTo ? getAgentName(systemAgents.find(a => a.id === selectedConv.assignedTo)) : 'Sin asignar')}
+                          <ChevronDown className="w-3.5 h-3.5 opacity-50" />
+                        </button>
+                        {isAssignOpen && (
+                          <>
+                            <div className="fixed inset-0 z-40" onClick={() => setIsAssignOpen(false)}></div>
+                            <div className="absolute right-0 top-full mt-2 w-48 bg-white dark:bg-dark-card border border-gray-100 dark:border-white/5 rounded-xl shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+                              <div className="px-3 py-2 border-b border-gray-100 dark:border-white/5 dark:bg-white/5">
+                                <span className="text-[9px] font-black uppercase text-gray-400 tracking-widest">Asignar a:</span>
+                              </div>
+                              <div className="py-1 max-h-64 overflow-y-auto custom-scrollbar">
+                                {assignLoading && <div className="px-4 py-2 text-xs text-gray-400">Cargando...</div>}
+                                {!assignLoading && systemAgents.length === 0 && (
+                                  <div className="px-4 py-2 text-xs text-gray-400">No hay agentes disponibles</div>
                                 )}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="w-px h-6 bg-gray-200 dark:bg-white/10 mx-1"></div>
-
-                      <div className="flex items-center gap-0">
-                        <div className="relative">
-                          <button onClick={handleSearchInChat} className={`p-1.5 rounded-lg transition-all hover:bg-accent-500/5 ${isChatSearchOpen ? 'text-accent-500 bg-accent-500/5' : 'text-gray-400 hover:text-accent-500'}`}>
-                            <Search className="w-4 h-4" />
-                          </button>
-                          {isChatSearchOpen && (
-                            <>
-                              <div className="fixed inset-0 z-40" onClick={() => { setIsChatSearchOpen(false); setChatSearchTerm(''); }} />
-                              <div className="absolute right-0 top-full mt-1.5 w-56 bg-white dark:bg-dark-card border border-gray-100 dark:border-white/5 rounded-xl shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-                                <div className="p-1.5">
-                                  <div className="relative">
-                                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
-                                    <input
-                                      type="text"
-                                      value={chatSearchTerm}
-                                      onChange={(e) => { setChatSearchTerm(e.target.value); setChatSearchIndex(0); }}
-                                      onKeyDown={(e) => { if (e.key === 'Enter') goToChatSearchResult('next'); }}
-                                      placeholder="Buscar..."
-                                      className="w-full h-8 pl-8 pr-2 bg-gray-100 dark:bg-white/10 border border-transparent focus:border-accent-500/30 rounded-lg outline-none text-xs font-semibold text-gray-900 dark:text-white placeholder:text-gray-400 transition-all"
-                                    />
-                                  </div>
-                                  <div className="flex items-center justify-between mt-1.5 px-0.5">
-                                    <span className="text-[10px] font-bold text-gray-400 tabular-nums whitespace-nowrap">
-                                      {chatSearchTerm ? `${chatSearchIndex + 1}/${chatSearchResults.length}` : 'Escribe para buscar'}
-                                    </span>
-                                    <div className="flex items-center gap-0.5">
-                                      <button onClick={() => goToChatSearchResult('prev')} disabled={!chatSearchTerm || chatSearchResults.length === 0}
-                                        className="p-1 text-gray-400 hover:text-accent-500 disabled:opacity-30 transition-all">
-                                        <ChevronLeft className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button onClick={() => goToChatSearchResult('next')} disabled={!chatSearchTerm || chatSearchResults.length === 0}
-                                        className="p-1 text-gray-400 hover:text-accent-500 disabled:opacity-30 transition-all">
-                                        <ChevronRight className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button onClick={() => { setIsChatSearchOpen(false); setChatSearchTerm(''); }}
-                                        className="p-1 text-gray-400 hover:text-red-500 transition-all">
-                                        <X className="w-3.5 h-3.5" />
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                        <div className="relative">
-                          <button onClick={() => setIsChatMenuOpen(!isChatMenuOpen)} className="p-1.5 text-gray-400 hover:text-accent-500 hover:bg-accent-500/5 rounded-lg transition-all">
-                            <MoreVertical className="w-4 h-4" />
-                          </button>
-                          {isChatMenuOpen && (
-                            <>
-                              <div className="fixed inset-0 z-40" onClick={() => setIsChatMenuOpen(false)} />
-                              <div className="absolute right-0 top-full mt-1 w-44 bg-white dark:bg-dark-card border border-gray-100 dark:border-white/5 rounded-xl shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-                                <button onClick={handleSearchInChat} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
-                                  <Search className="w-4 h-4 text-gray-400" /> Buscar
-                                </button>
-                                <button onClick={() => handleMuteConversation(selectedConv._id)} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
-                                  <Bell className={`w-4 h-4 ${mutedConversations.has(selectedConv._id) ? 'text-accent-500' : 'text-gray-400'}`} /> {mutedConversations.has(selectedConv._id) ? 'Silenciado' : 'Silenciar'}
-                                </button>
-                                <button onClick={() => handleBlockContact(selectedConv.contactId?._id)} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
-                                  <Shield className={`w-4 h-4 ${blockedContacts.has(selectedConv.contactId?._id || '') ? 'text-red-500' : 'text-gray-400'}`} /> {blockedContacts.has(selectedConv.contactId?._id || '') ? 'Bloqueado' : 'Bloquear'}
-                                </button>
-                                {isBotPaused(selectedConv) && (
-                                  <button onClick={handleReactivateBot} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors">
-                                    <Bot className="w-4 h-4 text-emerald-500" /> Reactivar bot
+                                {systemAgents.map(agent => (
+                                  <button
+                                    key={agent.id}
+                                    onClick={() => handleAssignAgent(agent.id)}
+                                    className={`w-full text-left px-4 py-2.5 text-xs hover:bg-gray-50 dark:hover:bg-white/5 transition-colors font-bold ${(selectedConv.assignedTo === agent.id || selectedConv.assignedAgent?.id === agent.id)
+                                      ? 'text-accent-500 bg-accent-500/5'
+                                      : 'text-gray-700 dark:text-gray-300'
+                                      }`}
+                                  >
+                                    {getAgentName(agent)}
                                   </button>
-                                )}
-                                <div className="border-t border-gray-100 dark:border-white/5" />
-                                <button onClick={(e) => { setIsChatMenuOpen(false); handleDeleteConversation(e as any, selectedConv._id, selectedConv.contactId?._id); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors">
-                                  <Trash2 className="w-4 h-4" /> Eliminar
-                                </button>
+                                ))}
                               </div>
-                            </>
-                          )}
-                        </div>
-                        </div>
+                              {selectedConv.assignedTo && (
+                                <>
+                                  <div className="border-t border-gray-100 dark:border-white/5" />
+                                  <button
+                                    onClick={handleUnassignAgent}
+                                    className="w-full text-left px-4 py-2.5 text-xs font-bold text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                                  >
+                                    Quitar asignación
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="w-px h-6 bg-gray-200 dark:bg-white/10 mx-1"></div>
+
+                    <div className="flex items-center gap-0">
+                      <div className="relative">
+                        <button onClick={handleSearchInChat} className={`p-1.5 rounded-lg transition-all hover:bg-accent-500/5 ${isChatSearchOpen ? 'text-accent-500 bg-accent-500/5' : 'text-gray-400 hover:text-accent-500'}`}>
+                          <Search className="w-4 h-4" />
+                        </button>
+                        {isChatSearchOpen && (
+                          <>
+                            <div className="fixed inset-0 z-40" onClick={() => { setIsChatSearchOpen(false); setChatSearchTerm(''); }} />
+                            <div className="absolute right-0 top-full mt-1.5 w-56 bg-white dark:bg-dark-card border border-gray-100 dark:border-white/5 rounded-xl shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                              <div className="p-1.5">
+                                <div className="relative">
+                                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                                  <input
+                                    type="text"
+                                    value={chatSearchTerm}
+                                    onChange={(e) => { setChatSearchTerm(e.target.value); setChatSearchIndex(0); }}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') goToChatSearchResult('next'); }}
+                                    placeholder="Buscar..."
+                                    className="w-full h-8 pl-8 pr-2 bg-gray-100 dark:bg-white/10 border border-transparent focus:border-accent-500/30 rounded-lg outline-none text-xs font-semibold text-gray-900 dark:text-white placeholder:text-gray-400 transition-all"
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between mt-1.5 px-0.5">
+                                  <span className="text-[10px] font-bold text-gray-400 tabular-nums whitespace-nowrap">
+                                    {chatSearchTerm ? `${chatSearchIndex + 1}/${chatSearchResults.length}` : 'Escribe para buscar'}
+                                  </span>
+                                  <div className="flex items-center gap-0.5">
+                                    <button onClick={() => goToChatSearchResult('prev')} disabled={!chatSearchTerm || chatSearchResults.length === 0}
+                                      className="p-1 text-gray-400 hover:text-accent-500 disabled:opacity-30 transition-all">
+                                      <ChevronLeft className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button onClick={() => goToChatSearchResult('next')} disabled={!chatSearchTerm || chatSearchResults.length === 0}
+                                      className="p-1 text-gray-400 hover:text-accent-500 disabled:opacity-30 transition-all">
+                                      <ChevronRight className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button onClick={() => { setIsChatSearchOpen(false); setChatSearchTerm(''); }}
+                                      className="p-1 text-gray-400 hover:text-red-500 transition-all">
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <button onClick={() => setIsChatMenuOpen(!isChatMenuOpen)} className="p-1.5 text-gray-400 hover:text-accent-500 hover:bg-accent-500/5 rounded-lg transition-all">
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
+                        {isChatMenuOpen && (
+                          <>
+                            <div className="fixed inset-0 z-40" onClick={() => setIsChatMenuOpen(false)} />
+                            <div className="absolute right-0 top-full mt-1 w-44 bg-white dark:bg-dark-card border border-gray-100 dark:border-white/5 rounded-xl shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+                              <button onClick={handleSearchInChat} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
+                                <Search className="w-4 h-4 text-gray-400" /> Buscar
+                              </button>
+                              <button onClick={() => handleMuteConversation(selectedConv._id)} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
+                                <Bell className={`w-4 h-4 ${mutedConversations.has(selectedConv._id) ? 'text-accent-500' : 'text-gray-400'}`} /> {mutedConversations.has(selectedConv._id) ? 'Silenciado' : 'Silenciar'}
+                              </button>
+                              <button onClick={() => handleBlockContact(selectedConv.contactId?._id)} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
+                                <Shield className={`w-4 h-4 ${blockedContacts.has(selectedConv.contactId?._id || '') ? 'text-red-500' : 'text-gray-400'}`} /> {blockedContacts.has(selectedConv.contactId?._id || '') ? 'Bloqueado' : 'Bloquear'}
+                              </button>
+                              {isBotPaused(selectedConv) && (
+                                <button onClick={handleReactivateBot} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors">
+                                  <Bot className="w-4 h-4 text-emerald-500" /> Reactivar bot
+                                </button>
+                              )}
+                              <div className="border-t border-gray-100 dark:border-white/5" />
+                              <button onClick={(e) => { setIsChatMenuOpen(false); handleDeleteConversation(e as any, selectedConv._id, selectedConv.contactId?._id); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors">
+                                <Trash2 className="w-4 h-4" /> Eliminar
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
+                </div>
               </div>
+            </div>
 
-{/* Chat Body */}
+            {/* Chat Body */}
             <div
               ref={messagesContainerRef}
               className="flex-1 overflow-y-auto px-4 md:px-8 pt-4 pb-4 space-y-4 custom-scrollbar relative z-10"
@@ -2485,21 +2677,11 @@ export const Conversations = () => {
                         : 'bg-gradient-to-br from-accent-500 to-accent-600 text-white rounded-bl-[4px] border border-white/15 shadow-md shadow-accent-500/20'
                         }`}>
                         {sticker && media ? (
-                          <>
-                            <StickerMedia url={media.url} isMe={isMe} />
-                            {!isMe && (
-                              <button
-                                type="button"
-                                onClick={() => void handleSaveSticker(m)}
-                                disabled={rendered.stickerSaved || Boolean(savingStickerMessageId)}
-                                title={rendered.stickerSaved ? 'Sticker guardado' : 'Guardar sticker para reutilizarlo'}
-                                className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/15 px-3 py-1.5 text-[10px] font-medium text-white transition-colors hover:bg-white/25 disabled:cursor-default disabled:opacity-80"
-                              >
-                                {rendered.stickerSaved ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                                {savingStickerMessageId === m._id ? 'Guardando...' : rendered.stickerSaved ? 'Guardado' : 'Guardar'}
-                              </button>
-                            )}
-                          </>
+                          <StickerMedia
+                            url={media.url}
+                            isMe={isMe}
+                            onOpen={() => setStickerViewerMessageId(m._id)}
+                          />
                         ) : media ? (
                           <div className="-mx-5 -mt-3 mb-2 rounded-t-2xl overflow-hidden">
                             {media.type === 'image' ? (
@@ -2823,16 +3005,27 @@ export const Conversations = () => {
                                 ) : (
                                   <div className="grid grid-cols-4 gap-2">
                                     {stickerLibrary.map(sticker => (
-                                      <button
-                                        key={sticker.id}
-                                        type="button"
-                                        onClick={() => void handleSelectSticker(sticker)}
-                                        disabled={sending}
-                                        title="Enviar sticker"
-                                        className="aspect-square rounded-xl bg-gray-50 dark:bg-white/5 hover:bg-accent-500/10 p-1.5 flex items-center justify-center transition-all hover:scale-105 disabled:opacity-40 disabled:hover:scale-100"
-                                      >
-                                        <img src={sticker.url} alt="Sticker guardado" className="w-full h-full object-contain" />
-                                      </button>
+                                      <div key={sticker.id} className="group relative aspect-square">
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleSelectSticker(sticker)}
+                                          disabled={sending}
+                                          title="Enviar sticker"
+                                          className="h-full w-full rounded-xl bg-gray-50 dark:bg-white/5 hover:bg-accent-500/10 p-1.5 flex items-center justify-center transition-all hover:scale-105 disabled:opacity-40 disabled:hover:scale-100"
+                                        >
+                                          <img src={sticker.url} alt="Sticker guardado" className="w-full h-full object-contain" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setStickerDeleteTarget(sticker)}
+                                          disabled={sending || deletingSticker}
+                                          title="Eliminar sticker de la biblioteca"
+                                          aria-label="Eliminar sticker de la biblioteca"
+                                          className="absolute right-1 top-1 z-10 rounded-lg bg-white/95 dark:bg-black/70 p-1.5 text-red-500 shadow-sm transition-colors hover:bg-red-50 dark:hover:bg-red-500/20 disabled:opacity-40"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
                                     ))}
                                   </div>
                                 )}
@@ -2903,6 +3096,51 @@ export const Conversations = () => {
         `}</style>
       </div>
 
+      <Modal
+        open={Boolean(stickerViewerMessage && stickerViewerMedia)}
+        onClose={() => setStickerViewerMessageId(null)}
+        title="Sticker"
+        icon={<Sticker className="w-5 h-5 text-accent-500" />}
+        size="lg"
+        decorated={false}
+        footer={stickerViewerMessage?.direction !== 'outbound' ? (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void handleSaveSticker(stickerViewerMessage)}
+              disabled={stickerViewerSaved || Boolean(savingStickerMessageId)}
+              className="inline-flex items-center gap-2 rounded-xl bg-accent-500 px-4 py-2.5 text-xs font-semibold text-black transition-colors hover:bg-accent-400 disabled:cursor-default disabled:opacity-60"
+            >
+              {stickerViewerSaved ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              {savingStickerMessageId === stickerViewerMessage?._id ? 'Guardando...' : stickerViewerSaved ? 'Guardado' : 'Guardar en biblioteca'}
+            </button>
+          </div>
+        ) : undefined}
+      >
+        <div className="flex min-h-[45vh] items-center justify-center">
+          {stickerViewerMedia && (
+            <img
+              src={stickerViewerMedia.url}
+              alt="Sticker ampliado"
+              className="max-h-[60vh] max-w-full object-contain"
+            />
+          )}
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(stickerDeleteTarget)}
+        onClose={() => {
+          if (!deletingSticker) setStickerDeleteTarget(null);
+        }}
+        onConfirm={() => void handleDeleteSticker()}
+        title="Eliminar sticker"
+        message="¿Quitar este sticker de tu biblioteca? El mensaje original se conservará en el historial del chat."
+        confirmText="Eliminar"
+        variant="danger"
+        isLoading={deletingSticker}
+      />
+
       {/* Modal Nueva Conversación */}
       <Modal
         open={showStartModal}
@@ -2919,11 +3157,10 @@ export const Conversations = () => {
               <button
                 type="button"
                 onClick={() => setStartProvider('baileys')}
-                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
-                  startProvider === 'baileys'
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${startProvider === 'baileys'
                     ? 'border-accent-500 bg-accent-500/10 text-accent-600 dark:text-accent-400'
                     : 'border-slate-200 dark:border-slate-700 text-gray-500 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
+                  }`}
               >
                 <QrCode className="w-4 h-4" />
                 Baileys (Texto libre)
@@ -2937,11 +3174,10 @@ export const Conversations = () => {
                     fetchMetaTemplates(cloudConnections[0].id);
                   }
                 }}
-                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
-                  startProvider === 'whatsapp_cloud'
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${startProvider === 'whatsapp_cloud'
                     ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400'
                     : 'border-slate-200 dark:border-slate-700 text-gray-500 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
+                  }`}
               >
                 <Cloud className="w-4 h-4" />
                 Cloud API (Meta Template)

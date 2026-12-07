@@ -469,9 +469,12 @@ router.post('/connections/:id/templates', tenantMiddleware, async (req: TenantRe
     const orgId = req.organizationId;
     if (!orgId) return res.status(400).json({ error: 'Organization ID required.' });
 
-    const { name, category, language, components } = req.body;
-    if (!name || !category || !language || !components) {
-      return res.status(400).json({ error: 'name, category, language y components son requeridos' });
+    const { name, category, language, components, parameter_format } = req.body;
+    if (!name || !category || !language || !Array.isArray(components) || !components.some((component: any) => component?.type === 'BODY')) {
+      return res.status(400).json({ error: 'name, category, language y un componente BODY en components son requeridos' });
+    }
+    if (parameter_format && !['named', 'positional'].includes(parameter_format)) {
+      return res.status(400).json({ error: 'parameter_format debe ser named o positional' });
     }
 
     const { data: connection, error } = await supabase
@@ -486,7 +489,13 @@ router.post('/connections/:id/templates', tenantMiddleware, async (req: TenantRe
     }
 
     await whatsappCloudService.initializeConnection(connection);
-    const result = await whatsappCloudService.createMetaTemplate(id, { name, category, language, components });
+    const result = await whatsappCloudService.createMetaTemplate(id, {
+      name,
+      category,
+      language,
+      components,
+      ...(parameter_format ? { parameter_format } : {}),
+    });
     return res.json({ message: 'Template enviado a Meta para aprobación', template: result });
   } catch (error: any) {
     console.error('Error creating Meta template:', error?.response?.data || error.message);

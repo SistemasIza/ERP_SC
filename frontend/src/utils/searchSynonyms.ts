@@ -80,12 +80,6 @@ export const moduleSynonyms: ModuleSynonym[] = [
     path: '/billing',
     label: 'Facturación'
   },
-  // Planes y Suscripciones
-  {
-    keywords: ['plan', 'planes', 'suscripcion', 'suscripciones', 'pricing', 'precio', 'precios'],
-    path: '/billing/plans',
-    label: 'Planes y Suscripciones'
-  },
   // Pagos
   {
     keywords: ['pago', 'pagos', 'payment', 'transactions', 'transacciones', 'historial pagos'],

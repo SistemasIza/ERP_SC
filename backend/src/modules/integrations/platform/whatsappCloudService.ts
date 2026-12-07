@@ -321,7 +321,7 @@ config: {
       // cliente tiene historial de nodos. Usa un id reservado (btn_back).
       // Se mantiene separada para NO contarla en el límite de opciones del
       // list message de Meta (soporta hasta 10 filas).
-      const backLabel = options?.backButtonLabel || '↩ Volver';
+      const backLabel = options?.backButtonLabel || 'Volver';
       const showBack = !!options?.showBackButton;
       const backButton = showBack ? { id: 'btn_back', title: backLabel, text: backLabel } : null;
 
@@ -844,6 +844,7 @@ config: {
     category: string;
     language: string;
     components: any[];
+    parameter_format?: 'named' | 'positional';
   }): Promise<any> {
     const connection = this.connections.get(connectionId);
     if (!connection) throw new Error('Connection not found');

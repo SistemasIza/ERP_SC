@@ -1,4 +1,5 @@
 import api from './api';
+import type { FlowCategory } from '../modules/automation/categories';
 
 export interface FlowBot {
   id: string;      
@@ -11,7 +12,7 @@ export interface FlowBot {
   nodes: any[];
   edges: any[];
   triggers: string[];
-  category: 'sales' | 'support' | 'marketing' | 'onboarding' | 'other';
+  category: FlowCategory;
   metrics: {
     conversations: number;
     completionRate: number;
@@ -31,7 +32,7 @@ export interface CreateFlowData {
   description?: string;
   status?: 'active' | 'inactive' | 'draft';
   version?: string;
-  category?: 'sales' | 'support' | 'marketing' | 'onboarding' | 'other';
+  category?: FlowCategory;
   triggers?: string[];
   assigned_to?: string | null;
   is_default?: boolean;

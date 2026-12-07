@@ -1,10 +1,11 @@
 import { Bot, Sparkles, Smartphone, MessageSquare } from 'lucide-react';
+import { FlowCategory } from './categories';
 
 export interface FlowTemplate {
   id: string;
   name: string;
   description: string;
-  category: 'sales' | 'support' | 'marketing' | 'onboarding' | 'other';
+  category: FlowCategory;
   triggers: string[];
   icon: any;
   accent: string;

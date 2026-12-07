@@ -97,6 +97,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
   // Rastrea qué alertas de asistente humano se han disparado por conversación
   // (conversationId -> id de la notificación) para poder eliminarlas al resolverse.
   const handoffAlertIds = useRef<Map<string, string>>(new Map());
+  const seenAgentAlertIds = useRef<Set<string>>(new Set());
 
   /**
    * Añade una nueva notificación al sistema
@@ -286,6 +287,28 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
             }
           });
           handoffAlertIds.current.set(hc._id, alert.id);
+        }
+
+        // ── Alerta de cambio de ruta (Notificar Agente) ─────────────────────────
+        for (const conv of convList) {
+          const alertData = conv.agentAlert;
+          if (alertData && !alertData.dismissed && alertData.id && !seenAgentAlertIds.current.has(alertData.id)) {
+            seenAgentAlertIds.current.add(alertData.id);
+            const phoneNumber = conv.contactId?.phoneNumber;
+            const hasName = conv.contactId?.name && conv.contactId.name !== 'Sin nombre';
+            const contactInfo = hasName ? conv.contactId.name : (phoneNumber || 'Un cliente');
+            addNotification({
+              type: 'info',
+              title: `Ruta: ${alertData.routeName || 'Cambio de ruta'}`,
+              message: `${contactInfo} — ${alertData.message || 'Ingresó a una ruta con notificación.'}`,
+              action: {
+                label: 'Ver chat',
+                onClick: () => {
+                  window.location.href = `/conversations/${conv._id}`;
+                }
+              }
+            });
+          }
         }
 
         // ── Limpieza: si la conversación dejó de estar en handoff (se atendió,

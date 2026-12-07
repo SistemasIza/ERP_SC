@@ -11,6 +11,7 @@ import { PageBody } from '../../../components/layout/PageBody';
 import { DataTable } from '../../../components/ui/DataTable';
 import { StatusBadge } from '../../../components/ui/StatusBadge';
 import { Loader } from '../../../components/ui/Loader';
+import { PopupHeaderAccent } from '../../../components/ui/Modal';
 import { HeaderButton } from '../../../components/ui/HeaderButton';
 import { CountBadge } from '../../../components/ui/CountBadge';
 import { KebabMenu } from '../../../components/ui/KebabMenu';
@@ -782,6 +783,7 @@ export const Reminders = () => {
         >
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setDetail(null)} />
           <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh] overflow-hidden">
+            <PopupHeaderAccent />
 
             {/* ── HEADER ── */}
             <div className="relative shrink-0 px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">

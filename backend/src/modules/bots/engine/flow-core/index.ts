@@ -113,6 +113,73 @@ const clearConfirmationState = async () => {
   }
 };
 
+// Persiste en el contacto el resultado de la última ejecución del flujo
+// ('waiting' | 'completed' | 'handoff') para que el inbox pueda mostrar si el
+// bot completó la atención, sigue esperando respuesta o derivó a un humano.
+const setBotStatus = async (status: 'waiting' | 'completed' | 'handoff') => {
+  try {
+    const { data } = await supabase
+      .from('contacts')
+      .select('custom_attributes')
+      .eq('id', organizationConfig.contactId)
+      .single();
+    const attrs = (data as any)?.custom_attributes || {};
+    await supabase
+      .from('contacts')
+      .update({
+        custom_attributes: { ...attrs, bot_status: status, bot_status_at: new Date().toISOString() }
+      })
+      .eq('id', organizationConfig.contactId);
+  } catch (err) {
+    console.error('[Flow Engine] Error persisting bot_status:', err);
+  }
+};
+
+// Registra una alerta en tiempo real para los agentes humanos cuando un usuario
+// cambia de ruta o alcanza un nodo configurado con notificación.
+const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId: string) => {
+  try {
+    const { data: latestContact } = await supabase
+      .from('contacts')
+      .select('profile_name, phone_number, custom_attributes')
+      .eq('id', organizationConfig.contactId)
+      .single();
+
+    const attrs = (latestContact as any)?.custom_attributes || {};
+    const contactName = (latestContact as any)?.profile_name || senderPhone || 'Cliente';
+    const contactPhone = (latestContact as any)?.phone_number || senderPhone || '';
+
+    const interpolatedMessage = (alertMessage || 'El cliente ha ingresado a esta ruta.')
+      .replace(/\{\{nombre\}\}/gi, contactName)
+      .replace(/\{\{telefono\}\}/gi, contactPhone)
+      .replace(/\{\{(\w+)\}\}/g, (_match, key) => {
+        if (attrs[key] !== undefined && attrs[key] !== null) return String(attrs[key]);
+        return `{{${key}}}`;
+      });
+
+    await supabase
+      .from('contacts')
+      .update({
+        custom_attributes: {
+          ...attrs,
+          agent_alert: {
+            id: `${Date.now()}_${nodeId}`,
+            routeName: routeName || 'Cambio de ruta',
+            message: interpolatedMessage,
+            nodeId,
+            createdAt: new Date().toISOString(),
+            dismissed: false,
+          },
+        },
+      })
+      .eq('id', organizationConfig.contactId);
+
+    console.log(`[Flow Engine] Human agent notified for route "${routeName}" (contact ${organizationConfig.contactId})`);
+  } catch (err) {
+    console.error('[Flow Engine] Error notifying human agent:', err);
+  }
+};
+
 // --- Historial de nodos para soportar "Volver" ---
   // Se mantiene una pila de nodos de espera (menús/inputs) por contacto en
   // custom_attributes.flow_history. "Volver" hace pop y re-ejecuta el anterior.
@@ -223,6 +290,7 @@ const clearConfirmationState = async () => {
 
   const executeNode = async (flow: any, nodeId: string) => {
     let currentNodeId: string | null = nodeId;
+    let flowOutcome: 'waiting' | 'completed' | 'handoff' | null = null;
 
     while (currentNodeId) {
       console.log(`[Flow Engine] Executing node ID: ${currentNodeId}`);
@@ -238,6 +306,15 @@ const clearConfirmationState = async () => {
         break;
       }
       console.log(`[Flow Engine] Node type: ${node.type}`);
+
+      // Notificar a un agente humano si el nodo tiene activada la alerta de ruta
+      if (node.type !== 'notify_agent' && node.type !== 'handoff' && node.data?.notifyAgent) {
+        await notifyHumanAgent(
+          node.data?.notifyRouteName || node.data?.label || node.type,
+          node.data?.notifyMessage || 'El cliente ingresó a esta ruta del bot.',
+          currentNodeId
+        );
+      }
       
       // Check for conversion node / potential lead
       if (node.data?.isConversionNode) {
@@ -277,7 +354,7 @@ const clearConfirmationState = async () => {
             senderPhone,
             node.data?.bodyText || '',
             node.data?.buttons || [],
-            { jid: contactJid, showBackButton: history.length > 0, backButtonLabel: '↩ Volver' }
+            { jid: contactJid, showBackButton: history.length > 0, backButtonLabel: 'Volver' }
           );
           console.log(`[Flow Engine] Interactive message sent. Button mapping:`, res.buttonMapping);
           
@@ -295,6 +372,7 @@ const clearConfirmationState = async () => {
           console.error(`[Flow Engine] ERROR sending or saving interactive message:`, error);
         }
         await pushFlowHistory(currentNodeId, history);
+        flowOutcome = 'waiting';
         break; // Wait for user button click
       } else if (node.type === 'confirmation') {
         // Nodo de confirmación Sí/No. Reutiliza el sistema interactivo (botones
@@ -323,7 +401,7 @@ const clearConfirmationState = async () => {
             senderPhone,
             question,
             confirmationButtons,
-            { jid: contactJid, showBackButton: history.length > 0, backButtonLabel: '↩ Volver' }
+            { jid: contactJid, showBackButton: history.length > 0, backButtonLabel: 'Volver' }
           );
           console.log(`[Flow Engine] Confirmation message sent. Button mapping:`, res.buttonMapping);
 
@@ -338,6 +416,7 @@ const clearConfirmationState = async () => {
           console.error(`[Flow Engine] ERROR sending or saving confirmation message:`, error);
         }
         await pushFlowHistory(currentNodeId, history);
+        flowOutcome = 'waiting';
         break; // Wait for Sí/No reply
       } else if (node.type === 'media') {
         const url = node.data?.mediaUrl;
@@ -364,6 +443,7 @@ const clearConfirmationState = async () => {
           .update({ bot_state: `capture_${currentNodeId}` })
           .eq('id', organizationConfig.contactId)
           .eq('organization_id', organizationConfig.organizationId);
+        flowOutcome = 'waiting';
         break; // Wait for user text input
       } else if (node.type === 'webhook') {
         try {
@@ -377,6 +457,21 @@ const clearConfirmationState = async () => {
           });
         } catch (error) {
           console.error('Webhook node failed:', error);
+        }
+      } else if (node.type === 'notify_agent') {
+        await notifyHumanAgent(
+          node.data?.routeName || 'Cambio de ruta',
+          node.data?.alertMessage || node.data?.message || 'El cliente ingresó a esta ruta del bot.',
+          currentNodeId
+        );
+        if (node.data?.pauseBot) {
+          await supabase
+            .from('contacts')
+            .update({ bot_state: 'handoff' })
+            .eq('id', organizationConfig.contactId)
+            .eq('organization_id', organizationConfig.organizationId);
+          flowOutcome = 'handoff';
+          break; // Pause bot if requested
         }
       } else if (node.type === 'handoff') {
         // Enviar mensaje de despedida/transferencia configurado en el nodo.
@@ -392,6 +487,7 @@ const clearConfirmationState = async () => {
           .update({ bot_state: 'handoff' })
           .eq('id', organizationConfig.contactId)
           .eq('organization_id', organizationConfig.organizationId);
+        flowOutcome = 'handoff';
         break; // Pause bot
       } else if (node.type === 'delay') {
         const waitTime = (node.data?.delaySeconds || 3) * 1000;
@@ -441,18 +537,21 @@ const clearConfirmationState = async () => {
       } else {
         console.log(`[Flow Engine] Flow execution stopped at node ${currentNodeId} (No valid next edge found or waiting for user input).`);
         currentNodeId = null;
+        flowOutcome = 'completed';
       }
+    }
+
+    if (flowOutcome) {
+      await setBotStatus(flowOutcome);
     }
   };
 
   // Resuelve el flow activo paralelizando las consultas de flujo.
-  // Order: asignación por conexión → is_active → status='active' (fallback).
-  const resolveFlow = async (): Promise<any> => {
+  // Order: asignación por conexión (si el flujo está activo) → flujo activo cuyo trigger coincida → flujo activo por defecto.
+  const resolveFlow = async (incomingTextLower?: string): Promise<any> => {
     if (preloadedFlow) {
       return preloadedFlow;
     }
-
-    let flow: any = null;
 
     if (organizationConfig.whatsappConnectionId) {
       const { data: assignments } = await supabase
@@ -461,58 +560,99 @@ const clearConfirmationState = async () => {
         .eq('whatsapp_connection_id', organizationConfig.whatsappConnectionId)
         .eq('is_active', true);
       if (assignments && assignments.length > 0) {
-        flow = assignments[0].flows;
-        console.log(`[Bot Engine] Specific flow assignment found: ${flow.name}`);
+        const assignedFlow = assignments[0].flows as any;
+        if (assignedFlow && (assignedFlow.is_active || assignedFlow.status === 'active')) {
+          console.log(`[Bot Engine] Specific flow assignment found: ${assignedFlow.name}`);
+          return assignedFlow;
+        }
+        console.log(`[Bot Engine] Assigned flow "${assignedFlow?.name}" is inactive. Falling back to active organization flows.`);
       }
     }
 
-    if (flow) return flow;
+    // Consultar todos los flujos activos de la organización (is_active=true o status='active')
+    const { data: activeFlows } = await supabase
+      .from('flows')
+      .select('*')
+      .eq('organization_id', organizationConfig.organizationId)
+      .or('is_active.eq.true,status.eq.active')
+      .order('is_default', { ascending: false })
+      .order('updated_at', { ascending: false });
 
-    // Consultar is_active y status en paralelo (único round-trip de red)
-    const [activeResult, statusResult] = await Promise.all([
-      supabase
-        .from('flows')
-        .select('*')
-        .eq('organization_id', organizationConfig.organizationId)
-        .eq('is_active', true)
-        .order('is_default', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      supabase
-        .from('flows')
-        .select('*')
-        .eq('organization_id', organizationConfig.organizationId)
-        .eq('status', 'active')
-        .order('is_default', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-    ]);
-
-    flow = activeResult.data || statusResult.data || null;
-    if (flow) {
-      console.log(`[Bot Engine] Using ${activeResult.data ? 'is_active' : "status='active'"} default organization flow: ${flow.name}`);
+    if (!activeFlows || activeFlows.length === 0) {
+      return null;
     }
-    return flow;
+
+    // Si hay texto entrante y múltiples flujos activos, priorizar el flujo cuyo trigger coincida
+    if (incomingTextLower && activeFlows.length > 1) {
+      const matchingFlow = activeFlows.find((f: any) => {
+        const tNode = (f.nodes || []).find((n: any) => n.type === 'trigger') || (f.nodes && f.nodes[0]);
+        const kws: string[] = [
+          ...(Array.isArray(f.triggers) ? f.triggers : []),
+          ...(Array.isArray(tNode?.data?.keywords) ? tNode.data.keywords : []),
+        ].filter(Boolean);
+        const strat = f.matching_strategy || f.matchingStrategy || tNode?.data?.matchingStrategy || 'flexible';
+        return kws.some((kw) => {
+          const kwLower = String(kw).toLowerCase().trim();
+          if (!kwLower) return false;
+          return strat === 'strict' ? incomingTextLower === kwLower : incomingTextLower.includes(kwLower);
+        });
+      });
+      if (matchingFlow) {
+        console.log(`[Bot Engine] Matched active organization flow by trigger: ${matchingFlow.name}`);
+        return matchingFlow;
+      }
+    }
+
+    const defaultFlow = activeFlows[0];
+    console.log(`[Bot Engine] Using active organization flow: ${defaultFlow.name}`);
+    return defaultFlow;
   };
 
   if (message.type === 'text') {
-    if (!message?.text?.body) {
+    const rawTextBody = typeof message?.text === 'string'
+      ? message.text
+      : (message?.text?.body ?? message?.content ?? '');
+
+    if (!rawTextBody || !String(rawTextBody).trim()) {
       console.log(`[Bot Engine] Received text message with no body (maybe empty or unsupported type). Skipping bot processing.`);
       return;
     }
 
-    const textBody = message.text.body.trim();
+    const textBody = String(rawTextBody).trim();
     const textLower = textBody.toLowerCase();
     console.log(`[Bot Engine] Processing text message: "${textBody}" from ${senderPhone}`);
 
     // Reutiliza el contacto ya consultado al inicio (evita una query extra).
     const contact = contactData as any;
 
+    // Get active flow
+    const flow = await resolveFlow(textLower);
+
+    if (!flow) {
+      console.log(`[Bot Engine] No active flow found for sender ${senderPhone} (Connection: ${organizationConfig.whatsappConnectionId})`);
+      return;
+    } else {
+      console.log(`[Bot Engine] Active flow for processing: ${flow.name} (ID: ${flow.id})`);
+    }
+
+    // Configuración del trigger. Se calcula antes de revisar el estado del bot
+    // porque también se usa para decidir si se puede reactivar tras un handoff.
+    const triggerNode = (flow.nodes || []).find((n: any) => n.type === 'trigger') || (flow.nodes && flow.nodes[0]);
+    const strategy = flow.matching_strategy || flow.matchingStrategy || triggerNode?.data?.matchingStrategy || 'flexible';
+    const waitTimeMin = flow.reactivation_time ?? flow.reactivationTime ?? triggerNode?.data?.reactivationTime ?? 30;
+    const mergedTriggers: string[] = Array.from(new Set([
+      ...(Array.isArray(flow.triggers) ? flow.triggers : []),
+      ...(Array.isArray(triggerNode?.data?.keywords) ? triggerNode.data.keywords : []),
+    ].map((t: any) => (typeof t === 'string' ? t.trim() : '')).filter(Boolean)));
+
     // ── AUTO-REACTIVACIÓN ────────────────────────────────────────────────────
     // Si la persona vuelve a escribir después de 24h sin interacción, se reinicia
     // el estado del bot (sale de handoff/captura y limpia el historial de "Volver")
     // para que el flujo arranque de nuevo desde el menú principal.
-    const isPausedState = contact?.bot_state === 'handoff' || (contact?.bot_state && (contact.bot_state.startsWith('capture_') || contact.bot_state.startsWith('confirmation_')));
+    // Si está en handoff y vuelve a escribir una palabra clave del flujo después
+    // del tiempo de recarga configurado, el bot se reactiva automáticamente.
+    const isHandoffState = contact?.bot_state === 'handoff';
+    const isPausedState = isHandoffState || (contact?.bot_state && (contact.bot_state.startsWith('capture_') || contact.bot_state.startsWith('confirmation_')));
     const hasFlowHistory = Array.isArray(contact?.custom_attributes?.flow_history) && contact.custom_attributes.flow_history.length > 0;
     if (isPausedState || hasFlowHistory) {
       const { data: recentMsgs } = await supabase
@@ -527,35 +667,38 @@ const clearConfirmationState = async () => {
         ? new Date((recentMsgs as any)[1].created_at).getTime()
         : 0;
       const INACTIVITY_RESET_MS = 24 * 60 * 60 * 1000;
-      if (prevInteraction > 0 && Date.now() - prevInteraction >= INACTIVITY_RESET_MS) {
-        console.log(`[Bot Engine] Contacto ${senderPhone} inactivo >24h. Reiniciando estado del bot (reactivación).`);
+      const handoffWaitMs = Math.max(Number(waitTimeMin) || 30, 1) * 60 * 1000;
+      const isTriggerMessage = mergedTriggers.length === 0 || mergedTriggers.some((trigger) => {
+        const triggerLower = trigger.toLowerCase().trim();
+        if (!triggerLower) return false;
+        return strategy === 'strict' ? textLower === triggerLower : textLower.includes(triggerLower);
+      });
+      const shouldReactivateHandoff = isHandoffState && isTriggerMessage && prevInteraction > 0 && Date.now() - prevInteraction >= handoffWaitMs;
+      const shouldResetInactive = prevInteraction > 0 && Date.now() - prevInteraction >= INACTIVITY_RESET_MS;
+
+      if (shouldResetInactive || shouldReactivateHandoff) {
+        console.log(
+          shouldReactivateHandoff
+            ? `[Bot Engine] Handoff finalizado para ${senderPhone} tras ${waitTimeMin}m. Reactivando bot por palabra clave "${textBody}".`
+            : `[Bot Engine] Contacto ${senderPhone} inactivo >24h. Reiniciando estado del bot (reactivación).`
+        );
         const currentAttributes = contact.custom_attributes || {};
         await supabase
           .from('contacts')
           .update({
             bot_state: null,
-            custom_attributes: { ...currentAttributes, flow_history: [] }
+            custom_attributes: { ...currentAttributes, flow_history: [], bot_status: null }
           })
           .eq('id', organizationConfig.contactId);
         contact.bot_state = null;
-        contact.custom_attributes = { ...currentAttributes, flow_history: [] };
+        contact.custom_attributes = { ...currentAttributes, flow_history: [], bot_status: null };
       }
     }
 
-    // Check if in handoff
+    // Check if still in handoff
     if (contact?.bot_state === 'handoff') {
       console.log(`[Bot Engine] Contact ${senderPhone} is in handoff mode. Bot is paused for connection ${organizationConfig.whatsappConnectionId}.`);
       return; // Bot is silent, human agent is handling
-    }
-
-    // Get active flow
-    const flow = await resolveFlow();
-
-    if (!flow) {
-      console.log(`[Bot Engine] No active flow found for sender ${senderPhone} (Connection: ${organizationConfig.whatsappConnectionId})`);
-      return;
-    } else {
-      console.log(`[Bot Engine] Active flow for processing: ${flow.name} (ID: ${flow.id})`);
     }
 
     // Check if waiting for capture input
@@ -690,11 +833,6 @@ const clearConfirmationState = async () => {
       }
     }
 
-    // Get trigger node configuration
-    const triggerNode = (flow.nodes || []).find((n: any) => n.type === 'trigger') || (flow.nodes && flow.nodes[0]);
-    const strategy = triggerNode?.data?.matchingStrategy || 'flexible';
-    const waitTimeMin = triggerNode?.data?.reactivationTime || 30;
-
     // PRIORITY 1: Handle Numeric Button replies (Interactive flow continuation)
     if (message.isNumericButtonResponse) {
       const buttonNumber = message.buttonNumber;
@@ -738,6 +876,18 @@ const clearConfirmationState = async () => {
             }
 
             if (flow && flow.edges) {
+              // Si el botón seleccionado tiene notificación de agente configurada, disparar alerta
+              const matchedBtn = (flow.nodes || [])
+                .flatMap((n: any) => (n.type === 'interactive' && Array.isArray(n.data?.buttons)) ? n.data.buttons : [])
+                .find((b: any) => b.id === buttonId);
+              if (matchedBtn?.notifyAgent) {
+                await notifyHumanAgent(
+                  matchedBtn.text || matchedBtn.title || 'Opción seleccionada',
+                  `El cliente eligió la opción "${matchedBtn.text || matchedBtn.title || buttonId}".`,
+                  buttonId
+                );
+              }
+
               const edge = flow.edges.find((e: any) => e.sourceHandle === buttonId || e.source === buttonId);
               if (edge && edge.target) {
                 console.log(`[Flow Engine] Found edge: ${edge.id}, moving to node: ${edge.target}`);
@@ -788,9 +938,9 @@ const clearConfirmationState = async () => {
 
     // PRIORITY 2: Check if this is a trigger for starting the flow
     let matchedTrigger: string | null = null;
-    
-    if (flow.triggers && Array.isArray(flow.triggers) && flow.triggers.length > 0) {
-      matchedTrigger = flow.triggers.find((trigger: string) => {
+
+    if (mergedTriggers.length > 0) {
+      matchedTrigger = mergedTriggers.find((trigger: string) => {
         if (!trigger) return false;
         const triggerLower = trigger.toLowerCase().trim();
         

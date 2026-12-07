@@ -233,6 +233,8 @@ router.get('/', async (req, res) => {
         unreadCount: unreadMap.get(conv.id) || 0,
         status: conv.status,
         botState: conv.contacts?.bot_state || 'main_menu',
+        flowStatus: conv.contacts?.custom_attributes?.bot_status || null,
+        agentAlert: conv.contacts?.custom_attributes?.agent_alert || null,
         assignedTo: conv.assigned_to,
         assignedAgent: conv.assigned_agent || null,
         createdAt: conv.created_at
@@ -368,6 +370,64 @@ router.post('/stickers/save', async (req, res) => {
   } catch (error: any) {
     console.error('[Conversations API] Error saving sticker:', error);
     res.status(500).json({ error: 'No se pudo guardar el sticker' });
+  }
+});
+
+router.delete('/stickers/:stickerId', async (req, res) => {
+  try {
+    const orgId = (req as any).organizationId;
+    if (!orgId) return res.status(404).json({ error: 'Organization not found' });
+
+    const stickerId = String(req.params.stickerId || '');
+    const match = stickerId.match(/^stored-(sticker-[a-f0-9]{64}\.webp)$/);
+    if (!match) return res.status(400).json({ error: 'Sticker no válido' });
+
+    const fileName = match[1];
+    const storagePath = `${orgId}/stickers/${fileName}`;
+    const url = supabase.storage.from('chat-media').getPublicUrl(storagePath).data.publicUrl;
+    const { data: linkedMessages, error } = await supabase
+      .from('messages')
+      .select('id, conversation_id, content')
+      .eq('organization_id', orgId)
+      .ilike('content', `%${url}%`)
+      .limit(1000);
+    if (error) throw error;
+
+    const { error: removeError } = await supabase.storage.from('chat-media').remove([storagePath]);
+    if (removeError) throw removeError;
+
+    for (const message of linkedMessages || []) {
+      let parsed: any = message.content;
+      if (typeof parsed === 'string') {
+        try {
+          parsed = JSON.parse(parsed);
+        } catch {
+          continue;
+        }
+      }
+      if (parsed?.sticker_library_url !== url) continue;
+
+      const content = { ...parsed };
+      delete content.sticker_library_url;
+      delete content.sticker_library_saved_at;
+      const { error: updateError } = await supabase
+        .from('messages')
+        .update({ content: JSON.stringify(content) })
+        .eq('id', message.id)
+        .eq('organization_id', orgId);
+      if (updateError) throw updateError;
+
+      publishMessageChange({
+        organizationId: orgId,
+        conversationId: message.conversation_id,
+        messageId: message.id,
+      });
+    }
+
+    res.json({ deleted: true, id: stickerId });
+  } catch (error: any) {
+    console.error('[Conversations API] Error deleting sticker:', error);
+    res.status(500).json({ error: 'No se pudo eliminar el sticker' });
   }
 });
 
@@ -617,7 +677,7 @@ router.post('/:id/reactivate-bot', async (req, res) => {
       .from('contacts')
       .update({
         bot_state: null,
-        custom_attributes: { ...currentAttributes, flow_history: [] }
+        custom_attributes: { ...currentAttributes, flow_history: [], bot_status: null }
       })
       .eq('id', conversation.contact_id)
       .eq('organization_id', orgId);

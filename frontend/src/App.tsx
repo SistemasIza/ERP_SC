@@ -61,7 +61,6 @@ const KnowledgeBases = lazy(() => import('./modules/automation/pages/KnowledgeBa
 const Support = lazy(() => import('./modules/support/pages/Support').then(module => ({ default: module.Support })));
 const Notifications = lazy(() => import('./modules/system/pages/Notifications').then(module => ({ default: module.Notifications })));
 const Webhooks = lazy(() => import('./modules/system/pages/Webhooks').then(module => ({ default: module.Webhooks })));
-const Plans = lazy(() => import('./modules/billing/pages/Plans').then(module => ({ default: module.Plans })));
 const AIProviderSettings = lazy(() => import('./modules/ai/pages/AIProviderSettings').then(module => ({ default: module.AIProviderSettings })));
 const Payments = lazy(() => import('./modules/billing/pages/Payments').then(module => ({ default: module.Payments })));
 const Usage = lazy(() => import('./modules/billing/pages/Usage').then(module => ({ default: module.Usage })));
@@ -188,7 +187,6 @@ function AppContent() {
       <Route path="/audit-logs" element={<Suspense fallback={<PageLoader sectionName="Auditoría" />}><ProtectedRoute><Layout><AuditLogs /></Layout></ProtectedRoute></Suspense>} />
       
       {/* New modules - Facturación */}
-      <Route path="/billing/plans" element={<Suspense fallback={<PageLoader sectionName="Planes" />}><ProtectedRoute><Layout><Plans /></Layout></ProtectedRoute></Suspense>} />
       <Route path="/billing/payments" element={<Suspense fallback={<PageLoader sectionName="Pagos" />}><ProtectedRoute><Layout><Payments /></Layout></ProtectedRoute></Suspense>} />
       <Route path="/billing/usage" element={<Suspense fallback={<PageLoader sectionName="Uso" />}><ProtectedRoute><Layout><Usage /></Layout></ProtectedRoute></Suspense>} />
       

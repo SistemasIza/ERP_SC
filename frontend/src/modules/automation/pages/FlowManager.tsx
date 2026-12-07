@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Plus, Edit, Trash2, Copy, Sparkles, UserCheck, Tag, X, DollarSign, LifeBuoy, Megaphone, Compass, HelpCircle, Key, MessageSquare, LayoutGrid } from 'lucide-react';
+import { Bot, Plus, Edit, Trash2, Copy, Sparkles, UserCheck, Tag, X, Key, MessageSquare, LayoutGrid } from 'lucide-react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { FlowBuilderContent } from '../components/FlowBuilderContent';
 import { flowService, FlowBot } from '../../../services/flowService';
@@ -19,30 +19,7 @@ import { Dropdown } from '../../../components/ui/Dropdown';
 import { SearchBar } from '../../../components/ui/SearchBar';
 import { ViewToggle, ViewMode } from '../../../components/ui/ViewToggle';
 import { useNotifications } from '../../../contexts/NotificationContext';
-
-const CATEGORY_ICONS: Record<string, any> = {
-  sales: DollarSign,
-  support: LifeBuoy,
-  marketing: Megaphone,
-  onboarding: Compass,
-  other: HelpCircle
-};
-
-const CATEGORY_LABELS: Record<string, string> = {
-  sales: 'Ventas',
-  support: 'Soporte',
-  marketing: 'Marketing',
-  onboarding: 'Inducción',
-  other: 'Otro'
-};
-
-const CATEGORY_COLORS: Record<string, string> = {
-  sales: 'text-emerald-500 bg-emerald-50 dark:bg-emerald-500/10 border-emerald-100/50 dark:border-emerald-500/20',
-  support: 'text-blue-500 bg-blue-50 dark:bg-blue-500/10 border-blue-100/50 dark:border-blue-500/20',
-  marketing: 'text-violet-500 bg-violet-50 dark:bg-violet-500/10 border-violet-100/50 dark:border-violet-500/20',
-  onboarding: 'text-cyan-500 bg-cyan-50 dark:bg-cyan-500/10 border-cyan-100/50 dark:border-cyan-500/20',
-  other: 'text-slate-500 bg-slate-50 dark:bg-slate-500/10 border-slate-100/50 dark:border-slate-500/20'
-};
+import { BOT_CATEGORIES, getBotCategory, FlowCategory } from '../categories';
 
 export const FlowManager = () => {
   const [flows, setFlows] = useState<FlowBot[]>([]);
@@ -60,7 +37,7 @@ export const FlowManager = () => {
   const [newFlowData, setNewFlowData] = useState({
     name: '',
     description: '',
-    category: 'other' as 'sales' | 'support' | 'marketing' | 'onboarding' | 'other',
+    category: 'other' as FlowCategory,
     triggers: [] as string[]
   });
   const [selectedTemplate, setSelectedTemplate] = useState<FlowTemplate | null>(null);
@@ -171,7 +148,7 @@ export const FlowManager = () => {
       ...prev,
       name: prev.name.trim() ? prev.name : tpl.name,
       description: tpl.description,
-      category: tpl.category as any,
+      category: tpl.category,
       triggers: tpl.triggers,
     }));
   };
@@ -192,11 +169,12 @@ export const FlowManager = () => {
             <h4 className="font-black text-slate-900 dark:text-white leading-none mb-1.5">{flow.name}</h4>
             <div className="flex items-center gap-1.5">
               {(() => {
-                const CatIcon = CATEGORY_ICONS[flow.category] || HelpCircle;
+                const cat = getBotCategory(flow.category);
+                const CatIcon = cat.icon;
                 return (
-                  <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider border ${CATEGORY_COLORS[flow.category] || CATEGORY_COLORS.other}`}>
+                  <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider border ${cat.badgeClass}`}>
                     <CatIcon className="w-2.5 h-2.5" />
-                    <span>{CATEGORY_LABELS[flow.category] || 'Otro'}</span>
+                    <span>{cat.label}</span>
                   </div>
                 );
               })()}
@@ -225,7 +203,13 @@ export const FlowManager = () => {
       header: 'Configuración',
       render: (_: any, flow: FlowBot) => {
         const hasAi = flow.nodes?.some(n => n.type === 'llm' || n.type === 'knowledge_retrieval');
-        const hasHandoff = flow.nodes?.some(n => n.type === 'handoff' || (n.type === 'llm' && n.data?.autoHandoff));
+        const hasHandoff = flow.nodes?.some(n =>
+          n.type === 'handoff' ||
+          n.type === 'notify_agent' ||
+          !!n.data?.notifyAgent ||
+          (n.type === 'llm' && n.data?.autoHandoff) ||
+          (n.type === 'interactive' && Array.isArray(n.data?.buttons) && n.data.buttons.some((b: any) => b.notifyAgent))
+        );
 
         return (
           <div className="flex items-center gap-4">
@@ -233,7 +217,7 @@ export const FlowManager = () => {
               <span className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider border ${flow.matchingStrategy === 'flexible' ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-accent-50 text-accent-600 border-accent-100'}`}>
                 {flow.matchingStrategy === 'flexible' ? 'Inteligente' : 'Estricto'}
               </span>
-              <span className="text-[10px] font-bold text-slate-400">{flow.nodes?.length || 0} Nodos</span>
+              <span className="text-[10px] font-bold text-slate-400">{flow.nodes?.length || 0} nodos · {flow.edges?.length || 0} rutas</span>
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -280,6 +264,100 @@ export const FlowManager = () => {
     );
   };
 
+  const renderFlowCard = (flow: FlowBot) => (
+    <div
+      key={flow.id}
+      onClick={() => {
+        setSelectedDetailFlow(flow);
+        setTempDescription(flow.description || '');
+        setIsEditingDescription(false);
+      }}
+      className="group/card relative cursor-pointer bg-white dark:bg-dark-card rounded-xl p-5 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 transition-all duration-200 flex flex-col min-h-[200px]"
+    >
+      <div className="flex items-start justify-between mb-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+            <Bot className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate" title={flow.name}>{flow.name}</h3>
+            <span className={`text-[10px] font-semibold ${getBotCategory(flow.category).chipClass}`}>
+              {getBotCategory(flow.category).label}
+            </span>
+          </div>
+        </div>
+        <span className={`text-[9px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${flow.status === 'active' ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`}>
+          {flow.status === 'active' ? 'Activo' : 'Inactivo'}
+        </span>
+      </div>
+
+      <p className="text-xs text-slate-400 dark:text-slate-500 line-clamp-2 mb-4 leading-relaxed">
+        {flow.description || 'Sin descripción.'}
+      </p>
+
+      <div className="flex items-center flex-wrap gap-3 text-[11px] text-slate-400 dark:text-slate-500 mb-4">
+        <span className="flex items-center gap-1.5">
+          <MessageSquare className="w-3 h-3" />
+          {flow.metrics?.conversations || 0} usos
+        </span>
+        <span className="flex items-center gap-1.5">
+          <Key className="w-3 h-3" />
+          {flow.triggers?.length || 0} triggers
+        </span>
+        <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+          {flow.nodes?.length || 0} nodos · {flow.edges?.length || 0} conexiones
+        </span>
+        {flow.nodes?.some(n => n.type === 'llm' || n.type === 'knowledge_retrieval') && (
+          <span className="flex items-center gap-1 text-violet-500 dark:text-violet-400 font-semibold">
+            <Sparkles className="w-3 h-3" />
+            IA
+          </span>
+        )}
+        {flow.nodes?.some(n =>
+          n.type === 'handoff' ||
+          n.type === 'notify_agent' ||
+          !!n.data?.notifyAgent ||
+          (n.type === 'llm' && n.data?.autoHandoff) ||
+          (n.type === 'interactive' && Array.isArray(n.data?.buttons) && n.data.buttons.some((b: any) => b.notifyAgent))
+        ) && (
+          <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold">
+            <UserCheck className="w-3 h-3" />
+            Agente
+          </span>
+        )}
+      </div>
+
+      <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
+        <span className="text-[10px] text-slate-300 dark:text-slate-600 font-medium group-hover/card:opacity-0 transition-opacity">
+          {new Date(flow.updated_at || flow.created_at || flow.lastModified || '').toLocaleDateString('es-PE', { day: '2-digit', month: 'short' })}
+        </span>
+        <div className="flex items-center gap-1.5 opacity-0 group-hover/card:opacity-100 transition-opacity duration-200">
+          <button
+            onClick={() => openFlowBuilder(flow)}
+            className="px-3 py-1.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-[11px] font-semibold hover:opacity-90 transition-all"
+            title="Abrir Constructor de Flujos"
+          >
+            <Edit className="w-3 h-3" />
+          </button>
+          <button
+            onClick={() => duplicateFlow(flow)}
+            className="p-1.5 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-all"
+            title="Duplicar"
+          >
+            <Copy className="w-3 h-3" />
+          </button>
+          <button
+            onClick={() => setDeleteTarget(flow)}
+            className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-all"
+            title="Eliminar"
+          >
+            <Trash2 className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   if (loading) return <PageLoader sectionName="Gestor de Flujos" />;
 
   return (
@@ -311,101 +389,43 @@ export const FlowManager = () => {
               onChange={(v) => setFilterCategory(v)}
               options={[
                 { value: 'all', label: 'Categorías (Todas)' },
-                { value: 'sales', label: 'Ventas' },
-                { value: 'support', label: 'Soporte' },
-                { value: 'marketing', label: 'Marketing' },
+                ...BOT_CATEGORIES.map((cat) => ({ value: cat.value, label: cat.label })),
               ]}
             />
             <ViewToggle value={viewMode} onChange={setViewMode} />
           </div>
 
           {viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-2 gap-4">
-              {paginatedFlows.map((flow) => (
-                <div
-                  key={flow.id}
-                  onClick={() => {
-                    setSelectedDetailFlow(flow);
-                    setTempDescription(flow.description || '');
-                    setIsEditingDescription(false);
-                  }}
-                  className="group/card relative cursor-pointer bg-white dark:bg-dark-card rounded-xl p-5 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 transition-all duration-200 flex flex-col min-h-[200px]"
-                >
-                  <div className="flex items-start justify-between mb-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
-                        <Bot className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+            filterCategory === 'all' ? (
+              <div className="space-y-6">
+                {BOT_CATEGORIES.map((cat) => {
+                  const catFlows = paginatedFlows.filter((f) => getBotCategory(f.category).value === cat.value);
+                  if (catFlows.length === 0) return null;
+                  const CatIcon = cat.icon;
+                  return (
+                    <div key={cat.value}>
+                      <div className="flex items-center gap-2 mb-3">
+                        <div className={`w-7 h-7 rounded-lg flex items-center justify-center border ${cat.badgeClass}`}>
+                          <CatIcon className="w-3.5 h-3.5" />
+                        </div>
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">{cat.label}</h3>
+                        <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">{catFlows.length}</span>
                       </div>
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate" title={flow.name}>{flow.name}</h3>
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">
-                          {CATEGORY_LABELS[flow.category] || 'Otro'}
-                        </span>
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-2 gap-4">
+                        {catFlows.map(renderFlowCard)}
                       </div>
                     </div>
-                    <span className={`text-[9px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${flow.status === 'active' ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`}>
-                      {flow.status === 'active' ? 'Activo' : 'Inactivo'}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-slate-400 dark:text-slate-500 line-clamp-2 mb-4 leading-relaxed">
-                    {flow.description || 'Sin descripción.'}
-                  </p>
-
-                  <div className="flex items-center gap-4 text-[11px] text-slate-400 dark:text-slate-500 mb-4">
-                    <span className="flex items-center gap-1.5">
-                      <MessageSquare className="w-3 h-3" />
-                      {flow.metrics?.conversations || 0} usos
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <Key className="w-3 h-3" />
-                      {flow.triggers?.length || 0} triggers
-                    </span>
-                    {flow.nodes?.some(n => n.type === 'llm' || n.type === 'knowledge_retrieval') && (
-                      <span className="flex items-center gap-1">
-                        <Sparkles className="w-3 h-3" />
-                        IA
-                      </span>
-                    )}
-                    {flow.nodes?.some(n => n.type === 'handoff' || (n.type === 'llm' && n.data?.autoHandoff)) && (
-                      <span className="flex items-center gap-1">
-                        <UserCheck className="w-3 h-3" />
-                        Handoff
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
-                    <span className="text-[10px] text-slate-300 dark:text-slate-600 font-medium group-hover/card:opacity-0 transition-opacity">
-                      {new Date(flow.updated_at || flow.created_at || flow.lastModified || '').toLocaleDateString('es-PE', { day: '2-digit', month: 'short' })}
-                    </span>
-                    <div className="flex items-center gap-1.5 opacity-0 group-hover/card:opacity-100 transition-opacity duration-200">
-                      <button
-                        onClick={() => openFlowBuilder(flow)}
-                        className="px-3 py-1.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-[11px] font-semibold hover:opacity-90 transition-all"
-                        title="Abrir Constructor de Flujos"
-                      >
-                        <Edit className="w-3 h-3" />
-                      </button>
-                      <button
-                        onClick={() => duplicateFlow(flow)}
-                        className="p-1.5 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-all"
-                        title="Duplicar"
-                      >
-                        <Copy className="w-3 h-3" />
-                      </button>
-                      <button
-                        onClick={() => setDeleteTarget(flow)}
-                        className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-all"
-                        title="Eliminar"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+                {paginatedFlows.length === 0 && (
+                  <p className="text-sm text-slate-400 text-center py-8">No hay flujos en esta categoría.</p>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-2 gap-4">
+                {paginatedFlows.map(renderFlowCard)}
+              </div>
+            )
           ) : (
             <DataTable
               columns={columns}
@@ -462,7 +482,10 @@ export const FlowManager = () => {
                         <Icon className="w-4 h-4" />
                       </div>
                       <p className="text-[12px] font-bold text-slate-800 dark:text-white leading-tight mb-0.5">{tpl.name}</p>
-                      <p className="text-[10px] text-slate-400 leading-snug line-clamp-2">{tpl.description}</p>
+                      <p className="text-[10px] text-slate-400 leading-snug line-clamp-2 mb-1.5">{tpl.description}</p>
+                      <span className={`inline-flex items-center text-[9px] font-bold uppercase tracking-wider ${getBotCategory(tpl.category).chipClass}`}>
+                        {getBotCategory(tpl.category).label}
+                      </span>
                     </button>
                   );
                 })}
@@ -500,10 +523,7 @@ export const FlowManager = () => {
                 value={newFlowData.category}
                 onChange={v => setNewFlowData({ ...newFlowData, category: v as any })}
                 options={[
-                  { value: 'sales', label: 'Ventas' },
-                  { value: 'support', label: 'Soporte' },
-                  { value: 'marketing', label: 'Marketing' },
-                  { value: 'other', label: 'Otro' },
+                  ...BOT_CATEGORIES.map((cat) => ({ value: cat.value, label: cat.label })),
                 ]}
               />
             </div>
@@ -560,7 +580,7 @@ export const FlowManager = () => {
                   {selectedDetailFlow.status === 'active' ? 'Activo' : 'Borrador'}
                 </span>
                 <span className="text-slate-300 dark:text-slate-600">·</span>
-                <span className="text-slate-500 dark:text-slate-400">{CATEGORY_LABELS[selectedDetailFlow.category] || 'Sin categoría'}</span>
+                <span className="text-slate-500 dark:text-slate-400">{getBotCategory(selectedDetailFlow.category).label}</span>
                 <span className="text-slate-300 dark:text-slate-600">·</span>
                 <span className="text-slate-400 dark:text-slate-500">{new Date(selectedDetailFlow.updated_at || selectedDetailFlow.created_at || selectedDetailFlow.lastModified || '').toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
               </div>

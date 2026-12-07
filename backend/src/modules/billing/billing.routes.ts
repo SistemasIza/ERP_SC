@@ -14,226 +14,17 @@ const getOrgIdFromPath = (req: Request): string | null => {
   return orgId || req.params.tenantId || null;
 };
 
-const mapPlan = (plan: any): any => ({
-  id: plan.id,
-  name: plan.name,
-  type: plan.type,
-  price: Number(plan.price) || 0,
-  currency: plan.currency || 'USD',
-  interval: plan.cycle || 'monthly',
-  features: plan.features || [],
-  highlighted: plan.type === 'professional',
-  popular: plan.type === 'professional',
-  maxMessages: plan.limits?.conversations ?? (plan.type === 'free' ? 100 : plan.type === 'starter' ? 1000 : plan.type === 'professional' ? 10000 : -1),
-  maxChannels: plan.limits?.whatsappConnections ?? (plan.type === 'free' ? 1 : plan.type === 'starter' ? 3 : plan.type === 'professional' ? 10 : 25),
-  maxContacts: plan.limits?.contacts,
-  isActive: plan.is_active,
-  createdAt: plan.created_at,
-  updatedAt: plan.updated_at,
-});
-
-const mapSubscription = (sub: any): any => ({
-  id: sub.id,
-  planId: sub.plan_id,
-  status: sub.status,
-  cycle: sub.cycle,
-  currentPeriodStart: sub.start_date,
-  currentPeriodEnd: sub.end_date,
-  cancelAtPeriodEnd: sub.cancel_at_period_end,
-  trialEndsAt: sub.trial_ends_at,
-  plan: sub.plan ? mapPlan(sub.plan) : null,
-  createdAt: sub.created_at,
-  updatedAt: sub.updated_at,
-});
-
-// GET /api/billing/plans
-router.get('/plans', async (_req: Request, res: Response) => {
-  try {
-    const { data, error } = await supabase
-      .from('plans')
-      .select('*')
-      .eq('is_active', true)
-      .order('price', { ascending: true });
-
-    if (error) {
-      console.error('Error fetching plans:', error);
-      return res.status(500).json({ error: 'Failed to fetch plans' });
-    }
-
-    res.json((data || []).map(mapPlan));
-  } catch (err) {
-    console.error('Error fetching plans:', err);
-    res.status(500).json({ error: 'Failed to fetch plans' });
-  }
-});
-
-// GET /api/billing/plans/:id
-router.get('/plans/:id', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-
-    const { data, error } = await supabase
-      .from('plans')
-      .select('*')
-      .eq('id', id)
-      .single();
-
-    if (error || !data) {
-      return res.status(404).json({ error: 'Plan no encontrado' });
-    }
-
-    res.json(mapPlan(data));
-  } catch (err) {
-    console.error('Error fetching plan:', err);
-    res.status(500).json({ error: 'Failed to fetch plan' });
-  }
-});
-
-// POST /api/billing/subscriptions
-router.post('/subscriptions', async (req: Request, res: Response) => {
-  try {
-    const orgId = getOrgId(req);
-    if (!orgId) return res.status(401).json({ error: 'Organization ID requerido' });
-
-    const { planId, cycle = 'monthly', trialDays } = req.body || {};
-    if (!planId) {
-      return res.status(400).json({ error: 'planId es requerido' });
-    }
-
-    const { data: plan, error: planError } = await supabase
-      .from('plans')
-      .select('*')
-      .eq('id', planId)
-      .single();
-
-    if (planError || !plan) {
-      return res.status(404).json({ error: 'Plan no encontrado' });
-    }
-
-    const now = new Date();
-    const endDate = new Date(now);
-    if (cycle === 'yearly') endDate.setFullYear(endDate.getFullYear() + 1);
-    else endDate.setMonth(endDate.getMonth() + 1);
-
-    let trialEndsAt: string | null = null;
-    let status = 'active';
-    if (trialDays && trialDays > 0) {
-      trialEndsAt = new Date(now.getTime() + trialDays * 86400000).toISOString();
-      status = 'trialing';
-    }
-
-    const { data, error } = await supabase
-      .from('subscriptions')
-      .insert({
-        organization_id: orgId,
-        plan_id: planId,
-        status,
-        cycle,
-        start_date: now.toISOString(),
-        end_date: endDate.toISOString(),
-        trial_ends_at: trialEndsAt,
-      })
-      .select()
-      .single();
-
-    if (error) {
-      console.error('Error creating subscription:', error);
-      return res.status(500).json({ error: 'Failed to create subscription' });
-    }
-
-    res.status(201).json(mapSubscription({ ...data, plan }));
-  } catch (err) {
-    console.error('Error creating subscription:', err);
-    res.status(500).json({ error: 'Failed to create subscription' });
-  }
-});
-
-// GET /api/billing/subscriptions/:tenantId
-router.get('/subscriptions/:tenantId', async (req: Request, res: Response) => {
-  try {
-    const orgId = getOrgIdFromPath(req);
-    if (!orgId) return res.status(401).json({ error: 'Organization ID requerido' });
-
-    const { data, error } = await supabase
-      .from('subscriptions')
-      .select('*, plans(*)')
-      .eq('organization_id', orgId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
-
-    if (error) {
-      if (error.code === 'PGRST116') {
-        return res.status(404).json({ error: 'No subscription found' });
-      }
-      console.error('Error fetching subscription:', error);
-      return res.status(500).json({ error: 'Failed to fetch subscription' });
-    }
-
-    res.json(mapSubscription({ ...data, plan: data.plans }));
-  } catch (err) {
-    console.error('Error fetching subscription:', err);
-    res.status(500).json({ error: 'Failed to fetch subscription' });
-  }
-});
-
-// PUT /api/billing/subscriptions/:id
-router.put('/subscriptions/:id', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { planId, cycle, status, cancelAtPeriodEnd } = req.body || {};
-
-    const updates: any = {};
-    if (planId) updates.plan_id = planId;
-    if (cycle) updates.cycle = cycle;
-    if (status) updates.status = status;
-    if (typeof cancelAtPeriodEnd === 'boolean') updates.cancel_at_period_end = cancelAtPeriodEnd;
-
-    if (Object.keys(updates).length === 0) {
-      return res.status(400).json({ error: 'Sin campos para actualizar' });
-    }
-
-    const { data, error } = await supabase
-      .from('subscriptions')
-      .update(updates)
-      .eq('id', id)
-      .select()
-      .single();
-
-    if (error || !data) {
-      return res.status(404).json({ error: 'Suscripción no encontrada' });
-    }
-
-    res.json(mapSubscription(data));
-  } catch (err) {
-    console.error('Error updating subscription:', err);
-    res.status(500).json({ error: 'Failed to update subscription' });
-  }
-});
-
-// POST /api/billing/subscriptions/:id/cancel
-router.post('/subscriptions/:id/cancel', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { cancelAtPeriodEnd = true } = req.body || {};
-
-    const { data, error } = await supabase
-      .from('subscriptions')
-      .update({ cancel_at_period_end: cancelAtPeriodEnd })
-      .eq('id', id)
-      .select()
-      .single();
-
-    if (error || !data) {
-      return res.status(404).json({ error: 'Suscripción no encontrada' });
-    }
-
-    res.json(mapSubscription(data));
-  } catch (err) {
-    console.error('Error cancelling subscription:', err);
-    res.status(500).json({ error: 'Failed to cancel subscription' });
-  }
-});
+// Tarifas referenciales en soles (PEN) por mensaje para estimar el costo de WhatsApp.
+// Se pueden ajustar sin tocar código con WHATSAPP_REPLY_COST_PEN y
+// WHATSAPP_MASS_COST_PEN. La tarifa de respuesta usa como referencia la tarifa
+// de utilidad (S/ 0.12) y la masiva la de marketing (S/ 0.20).
+const parseRate = (value: string | undefined, fallback: number) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
+const REPLY_COST_PEN = parseRate(process.env.WHATSAPP_REPLY_COST_PEN, 0.12);
+const MASS_COST_PEN = parseRate(process.env.WHATSAPP_MASS_COST_PEN, 0.2);
+const round2 = (value: number) => Math.round(value * 100) / 100;
 
 // GET /api/billing/invoices/:tenantId
 router.get('/invoices/:tenantId', async (req: Request, res: Response) => {
@@ -449,94 +240,246 @@ router.put('/payment-methods/:id/default', async (req: Request, res: Response) =
   }
 });
 
-// POST /api/billing/usage
-router.post('/usage', async (req: Request, res: Response) => {
+// GET /api/billing/usage
+// Consumo real de la organización, calculado desde mensajes, contactos,
+// conversaciones, canales y ejecuciones de automatizaciones.
+router.get('/usage', async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(req);
     if (!orgId) return res.status(401).json({ error: 'Organization ID requerido' });
 
-    const { subscriptionId, metrics = {} } = req.body || {};
-    if (!subscriptionId) {
-      return res.status(400).json({ error: 'subscriptionId es requerido' });
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth();
+    const periodStart = new Date(Date.UTC(year, month, 1));
+    const periodEnd = new Date(Date.UTC(year, month + 1, 1));
+    const previousStart = new Date(Date.UTC(year, month - 1, 1));
+    const historyStart = new Date(Date.UTC(year, month - 5, 1));
+
+    const [
+      orgResult,
+      currentMessagesResult,
+      previousMessagesResult,
+      historyMessagesResult,
+      conversationsCountResult,
+      openConversationsCountResult,
+      historyConversationsResult,
+      whatsappConnectionsResult,
+      platformConnectionsResult,
+      contactsCountResult,
+      flowExecutionsResult,
+      historyCampaignContactsResult,
+      historyReminderLogsResult,
+    ] = await Promise.allSettled([
+      supabase.from('organizations').select('plan, max_whatsapp_connections').eq('id', orgId).single(),
+      supabase.from('messages').select('direction, status').eq('organization_id', orgId).gte('created_at', periodStart.toISOString()).lt('created_at', periodEnd.toISOString()),
+      supabase.from('messages').select('direction').eq('organization_id', orgId).gte('created_at', previousStart.toISOString()).lt('created_at', periodStart.toISOString()),
+      supabase.from('messages').select('direction, created_at').eq('organization_id', orgId).gte('created_at', historyStart.toISOString()).lt('created_at', periodEnd.toISOString()),
+      supabase.from('conversations').select('id', { count: 'exact', head: true }).eq('organization_id', orgId),
+      supabase.from('conversations').select('id', { count: 'exact', head: true }).eq('organization_id', orgId).eq('status', 'open'),
+      supabase.from('conversations').select('created_at').eq('organization_id', orgId).gte('created_at', historyStart.toISOString()).lt('created_at', periodEnd.toISOString()),
+      supabase.from('whatsapp_connections').select('id, status').eq('organization_id', orgId),
+      supabase.from('platform_connections').select('id, status, platform_type').eq('organization_id', orgId),
+      supabase.from('contacts').select('id', { count: 'exact', head: true }).eq('organization_id', orgId),
+      supabase.from('flow_executions').select('id, status').eq('organization_id', orgId).gte('executed_at', periodStart.toISOString()).lt('executed_at', periodEnd.toISOString()),
+      supabase
+        .from('campaign_contacts')
+        .select('id, sent_at, campaigns!inner(organization_id)')
+        .eq('campaigns.organization_id', orgId)
+        .eq('status', 'sent')
+        .gte('sent_at', historyStart.toISOString())
+        .lt('sent_at', periodEnd.toISOString()),
+      supabase
+        .from('reminder_logs')
+        .select('total_sent, started_at, reminders!inner(organization_id)')
+        .eq('reminders.organization_id', orgId)
+        .gte('started_at', historyStart.toISOString())
+        .lt('started_at', periodEnd.toISOString()),
+    ]);
+
+    const unwrap = (result: PromiseSettledResult<any>) =>
+      result.status === 'fulfilled' ? result.value : null;
+
+    const org = unwrap(orgResult)?.data || null;
+    const currentMessages = (unwrap(currentMessagesResult)?.data || []) as any[];
+    const previousMessages = (unwrap(previousMessagesResult)?.data || []) as any[];
+    const historyMessages = (unwrap(historyMessagesResult)?.data || []) as any[];
+    const historyConversations = (unwrap(historyConversationsResult)?.data || []) as any[];
+    const whatsappConnections = (unwrap(whatsappConnectionsResult)?.data || []) as any[];
+    const platformConnections = (unwrap(platformConnectionsResult)?.data || []) as any[];
+    const flowExecutions = (unwrap(flowExecutionsResult)?.data || []) as any[];
+    const historyCampaignContacts = (unwrap(historyCampaignContactsResult)?.data || []) as any[];
+    const historyReminderLogs = (unwrap(historyReminderLogsResult)?.data || []) as any[];
+
+    const totalConversations = unwrap(conversationsCountResult)?.count || 0;
+    const openConversations = unwrap(openConversationsCountResult)?.count || 0;
+    const totalContacts = unwrap(contactsCountResult)?.count || 0;
+
+    const sent = currentMessages.filter((message) => message.direction === 'outbound').length;
+    const received = currentMessages.filter((message) => message.direction === 'inbound').length;
+    const failed = currentMessages.filter((message) => message.status === 'failed').length;
+    const previousSent = previousMessages.filter((message) => message.direction === 'outbound').length;
+    const previousReceived = previousMessages.filter((message) => message.direction === 'inbound').length;
+
+    // Envíos masivos del período: campañas y recordatorios.
+    // Se filtra por la organización a través de la relación con su tabla padre.
+    const [campaignSentResult, reminderLogsResult] = await Promise.allSettled([
+      supabase
+        .from('campaign_contacts')
+        .select('id, campaigns!inner(organization_id)', { count: 'exact', head: true })
+        .eq('campaigns.organization_id', orgId)
+        .eq('status', 'sent')
+        .gte('sent_at', periodStart.toISOString())
+        .lt('sent_at', periodEnd.toISOString()),
+      supabase
+        .from('reminder_logs')
+        .select('total_sent, started_at, reminders!inner(organization_id)')
+        .eq('reminders.organization_id', orgId)
+        .gte('started_at', periodStart.toISOString())
+        .lt('started_at', periodEnd.toISOString()),
+    ]);
+
+    const campaignSent = unwrap(campaignSentResult)?.count || 0;
+    const reminderSent = ((unwrap(reminderLogsResult)?.data || []) as any[]).reduce(
+      (sum, log) => sum + (Number(log.total_sent) || 0),
+      0
+    );
+    const massCount = campaignSent + reminderSent;
+    // Los recordatorios también guardan un mensaje saliente; se descuentan para
+    // no contarlos a la vez como respuesta y como envío masivo.
+    const replyCount = Math.max(sent - reminderSent, 0);
+    const replyCost = round2(replyCount * REPLY_COST_PEN);
+    const massCost = round2(massCount * MASS_COST_PEN);
+
+    const trend = (current: number, previous: number) =>
+      previous > 0 ? Math.round(((current - previous) / previous) * 100) : current > 0 ? 100 : 0;
+
+    // Evita duplicar canales de WhatsApp: si ya fueron migrados a
+    // platform_connections se usan esos; si no, se usa whatsapp_connections.
+    const platformWhatsapp = platformConnections.filter(
+      (connection) => connection.platform_type === 'whatsapp' || connection.platform_type === 'whatsapp_cloud'
+    );
+    const whatsappRows = platformWhatsapp.length > 0 ? platformWhatsapp : whatsappConnections;
+    const otherPlatforms = platformConnections.filter(
+      (connection) => connection.platform_type !== 'whatsapp' && connection.platform_type !== 'whatsapp_cloud'
+    );
+    const channelRows = [...whatsappRows, ...otherPlatforms];
+    const totalChannels = channelRows.length;
+    const activeChannels = channelRows.filter((connection) => connection.status === 'connected').length;
+
+    const monthKey = (value: string | Date) => {
+      const date = value instanceof Date ? value : new Date(value);
+      return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+    };
+
+    const historyMap: Record<string, {
+      sent: number;
+      received: number;
+      total: number;
+      conversations: number;
+      campaigns: number;
+      reminders: number;
+    }> = {};
+    for (let i = 0; i < 6; i++) {
+      const date = new Date(Date.UTC(year, month - 5 + i, 1));
+      historyMap[monthKey(date)] = {
+        sent: 0,
+        received: 0,
+        total: 0,
+        conversations: 0,
+        campaigns: 0,
+        reminders: 0,
+      };
     }
 
-    const { data, error } = await supabase
-      .from('usage')
-      .insert({
-        organization_id: orgId,
-        subscription_id: subscriptionId,
-        period_start: new Date().toISOString(),
-        period_end: new Date().toISOString(),
-        metrics,
+    historyMessages.forEach((message: any) => {
+      const key = monthKey(message.created_at);
+      if (!historyMap[key]) return;
+      if (message.direction === 'outbound') historyMap[key].sent += 1;
+      else historyMap[key].received += 1;
+      historyMap[key].total += 1;
+    });
+
+    historyConversations.forEach((conversation: any) => {
+      const key = monthKey(conversation.created_at);
+      if (!historyMap[key]) return;
+      historyMap[key].conversations += 1;
+    });
+
+    historyCampaignContacts.forEach((contact: any) => {
+      const key = monthKey(contact.sent_at);
+      if (!historyMap[key]) return;
+      historyMap[key].campaigns += 1;
+    });
+
+    historyReminderLogs.forEach((log: any) => {
+      const key = monthKey(log.started_at);
+      if (!historyMap[key]) return;
+      historyMap[key].reminders += Number(log.total_sent) || 0;
+    });
+
+    const history = Object.entries(historyMap)
+      .map(([month, metrics]) => {
+        const replyCount = Math.max(metrics.sent - metrics.reminders, 0);
+        const massCount = metrics.campaigns + metrics.reminders;
+        const replyCost = round2(replyCount * REPLY_COST_PEN);
+        const massCost = round2(massCount * MASS_COST_PEN);
+
+        return {
+          month,
+          ...metrics,
+          replies: replyCount,
+          mass: massCount,
+          replyCost,
+          massCost,
+          estimatedCost: round2(replyCost + massCost),
+        };
       })
-      .select()
-      .single();
+      .sort((a, b) => b.month.localeCompare(a.month));
 
-    if (error) {
-      console.error('Error recording usage:', error);
-      return res.status(500).json({ error: 'Failed to record usage' });
-    }
-
-    res.status(201).json(data);
-  } catch (err) {
-    console.error('Error recording usage:', err);
-    res.status(500).json({ error: 'Failed to record usage' });
-  }
-});
-
-// GET /api/billing/usage/:tenantId
-router.get('/usage/:tenantId', async (req: Request, res: Response) => {
-  try {
-    const orgId = getOrgIdFromPath(req);
-    if (!orgId) return res.status(401).json({ error: 'Organization ID requerido' });
-
-    const { startDate, endDate } = req.query as any;
-
-    let query = supabase
-      .from('usage')
-      .select('*')
-      .eq('organization_id', orgId)
-      .order('created_at', { ascending: false });
-
-    if (startDate) query = query.gte('created_at', startDate);
-    if (endDate) query = query.lte('created_at', endDate);
-
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('Error fetching usage:', error);
-      return res.status(500).json({ error: 'Failed to fetch usage' });
-    }
-
-    res.json(data || []);
+    res.json({
+      period: { start: periodStart.toISOString(), end: periodEnd.toISOString() },
+      plan: org?.plan || null,
+      connections: {
+        active: activeChannels,
+        total: totalChannels,
+        limit: org?.max_whatsapp_connections ?? null,
+      },
+      messages: {
+        sent,
+        received,
+        total: sent + received,
+        failed,
+        previousSent,
+        previousReceived,
+        sentTrend: trend(sent, previousSent),
+        receivedTrend: trend(received, previousReceived),
+        totalTrend: trend(sent + received, previousSent + previousReceived),
+      },
+      contacts: { total: totalContacts },
+      conversations: { total: totalConversations, open: openConversations },
+      automations: {
+        executions: flowExecutions.length,
+        completed: flowExecutions.filter((execution) => execution.status === 'completed').length,
+      },
+      costs: {
+        currency: 'PEN',
+        approximate: true,
+        rates: { reply: REPLY_COST_PEN, mass: MASS_COST_PEN },
+        replies: { count: replyCount, estimated: replyCost },
+        mass: {
+          count: massCount,
+          campaigns: campaignSent,
+          reminders: reminderSent,
+          estimated: massCost,
+        },
+        total: round2(replyCost + massCost),
+      },
+      history,
+    });
   } catch (err) {
     console.error('Error fetching usage:', err);
     res.status(500).json({ error: 'Failed to fetch usage' });
-  }
-});
-
-// GET /api/billing/limits/:tenantId
-router.get('/limits/:tenantId', async (req: Request, res: Response) => {
-  try {
-    const orgId = getOrgIdFromPath(req);
-    if (!orgId) return res.status(401).json({ error: 'Organization ID requerido' });
-
-    const { data: subscription, error } = await supabase
-      .from('subscriptions')
-      .select('*, plans(limits)')
-      .eq('organization_id', orgId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
-
-    if (error || !subscription) {
-      return res.status(404).json({ error: 'No subscription found' });
-    }
-
-    res.json(subscription.plans?.limits || {});
-  } catch (err) {
-    console.error('Error fetching limits:', err);
-    res.status(500).json({ error: 'Failed to fetch limits' });
   }
 });
 
