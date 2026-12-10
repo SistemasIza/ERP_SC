@@ -6,6 +6,9 @@ import WhatsAppService from '../integrations/whatsappService';
 import { persistCloudMediaMessage, buildLocationContent, isMediaMessageType } from './mediaService';
 import { publishMessageChange } from '../chat/messageEvents';
 
+// Se desactiva sola si la migracion de wamid no esta aplicada en reminder_contacts.
+let reminderDeliveryColumnsAvailable: boolean | null = null;
+
 /**
  * Validates X-Hub-Signature-256 HMAC signature from Meta.
  * Required env var: WHATSAPP_APP_SECRET (from Meta App Dashboard > Settings > Basic)
@@ -192,11 +195,24 @@ async function processChange(changeValue: any) {
                   ? `Meta ${metaError.code || ''}: ${metaError.message || metaError.title || JSON.stringify(metaError)}`
                   : 'Meta reportó fallo de entrega';
               }
-              if (Object.keys(patch).length > 0) {
-                await supabase
-                  .from('reminder_contacts')
-                  .update(patch)
-                  .eq('whatsapp_message_id', status.id);
+              if (Object.keys(patch).length > 0 && reminderDeliveryColumnsAvailable !== false) {
+                try {
+                  const { error: reminderSyncError } = await supabase
+                    .from('reminder_contacts')
+                    .update(patch)
+                    .eq('whatsapp_message_id', status.id);
+                  // Si la migracion de wamid aun no esta aplicada, el estado real de
+                  // entrega se sigue leyendo desde `messages` (ver reminders.service).
+                  if (reminderSyncError) {
+                    reminderDeliveryColumnsAvailable = false;
+                    console.warn('[Webhook] No se pudo sincronizar delivered/read en reminder_contacts; se omite:', reminderSyncError.message);
+                  } else {
+                    reminderDeliveryColumnsAvailable = true;
+                  }
+                } catch (reminderSyncErr: any) {
+                  reminderDeliveryColumnsAvailable = false;
+                  console.warn('[Webhook] No se pudo sincronizar delivered/read en reminder_contacts; se omite:', reminderSyncErr?.message || reminderSyncErr);
+                }
               }
             }
           }

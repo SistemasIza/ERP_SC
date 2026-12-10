@@ -6,7 +6,7 @@ import { Loader } from '../../../components/ui/Loader';
 import { FaWhatsapp, FaTelegram, FaInstagram, FaFacebookMessenger } from 'react-icons/fa';
 import { SiTiktok } from 'react-icons/si';
 import { Mail } from 'lucide-react';
-import { getContacts, deleteUser, deleteUsersBulk, createCrmClient, updateCrmClient, getSystemUsers, assignAgentToConversation } from '../../../services/api';
+import { getContacts, deleteUser, deleteUsersBulk, createCrmClient, updateCrmClient, getSystemUsers, assignAgentToConversation, findConversationByPhone } from '../../../services/api';
 import { formatPhoneNumber } from '../../../utils/phone';
 import { PageHeader } from '../../../components/layout/PageHeader';
 import { HeaderButton } from '../../../components/ui/HeaderButton';
@@ -34,6 +34,17 @@ const getUserTags = (user: any): string[] => {
   const raw = Array.isArray(user?.tags) ? user.tags : user?.custom_attributes?.tags;
   return Array.isArray(raw) ? raw.filter((tag: any) => typeof tag === 'string' && tag.trim()) : [];
 };
+
+// Extrae el teléfono real del cliente (algunos contactos guardan un ID en phone_number).
+const getClientRealPhone = (user: any): string => {
+  let phone = user?.phone_number;
+  if (!phone || String(phone).length > 15) {
+    const attrs = user?.custom_attributes || {};
+    phone = attrs.real_phone_number || attrs.whatsapp_jid || attrs.whatsapp_number || attrs.phone || attrs.phoneNumber || phone;
+  }
+  return String(phone || '');
+};
+
 
 // Dropdown de 3 Puntos para las acciones del cliente
 const ClientActionsDropdown = ({
@@ -148,6 +159,13 @@ const ClientActionsDropdown = ({
 export const Clients = () => {
   const navigate = useNavigate();
   const { addNotification } = useNotifications();
+  const openChatForClient = async (user: any) => {
+    const knownConversationId = user?.conversation_id || user?.conversationId || '';
+    const conversationId = knownConversationId
+      || (await findConversationByPhone(getClientRealPhone(user)))
+      || '';
+    navigate(conversationId ? `/conversations/${conversationId}` : '/conversations');
+  };
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('table');
   const [currentPage, setCurrentPage] = useState(1);
@@ -704,7 +722,7 @@ export const Clients = () => {
             <ResponsiveList
               columns={responsiveColumns}
               data={paginatedUsers}
-              onRowClick={() => navigate('/conversations')}
+              onRowClick={(user) => { void openChatForClient(user); }}
               onRowSelect={(user) => toggleSelect(user.id, { stopPropagation: () => { } } as any)}
               selectedIds={selectedIds}
               getId={(user) => user.id}
@@ -712,13 +730,13 @@ export const Clients = () => {
                 {
                   icon: <Eye className="w-4 h-4" />,
                   label: 'Ver Chat',
-                  onClick: (e) => { e.stopPropagation(); navigate('/conversations'); },
+                  onClick: (e) => { e.stopPropagation(); void openChatForClient(user); },
                   tooltip: 'Ver Chat'
                 },
                 {
                   element: (
                     <ClientActionsDropdown
-                      onViewChat={() => navigate('/conversations')}
+                      onViewChat={() => { void openChatForClient(user); }}
                       onAssignAgent={() => {
                         setSelectedAgentForAssign(user.assigned_to || user.assigned_agent?.id || '');
                         setAssignModalUser(user);
@@ -761,7 +779,7 @@ export const Clients = () => {
                     return (
                       <div
                         key={user.id}
-                        onClick={() => navigate('/conversations')}
+                        onClick={() => { void openChatForClient(user); }}
                         className="group relative bg-white dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 rounded-2xl p-4 hover:border-accent-500/40 hover:shadow-lg hover:shadow-accent-500/5 transition-all cursor-pointer"
                       >
                         {/* Header row */}

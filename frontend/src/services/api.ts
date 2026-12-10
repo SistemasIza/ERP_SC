@@ -202,6 +202,52 @@ export const getConversations = async (
   }
 };
 
+const phoneSearchKeys = (raw: string): string[] => {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return [];
+  const keys = new Set<string>([digits]);
+  if (digits.length === 9) keys.add('51' + digits);
+  else if (digits.startsWith('51') && digits.length > 9) keys.add(digits.slice(2));
+  if (digits.length > 9) keys.add(digits.slice(-9));
+  return Array.from(keys);
+};
+
+/**
+ * Busca la conversación asociada a un teléfono. Devuelve el id de la conversación
+ * o null si el contacto todavía no tiene ninguna.
+ */
+export const findConversationByPhone = async (phone: string): Promise<string | null> => {
+  const keys = phoneSearchKeys(phone);
+  if (keys.length === 0) return null;
+
+  try {
+    const response = await api.get('/conversations', {
+      params: { search: keys[0], limit: 50 },
+    });
+    const list = Array.isArray(response.data) ? response.data : [];
+    const match = list.find((conv: any) => {
+      const candidates = [
+        conv?.contactId?.phoneNumber,
+        conv?.contactId?.phone_number,
+        conv?.contact?.phoneNumber,
+        conv?.contact?.phone_number,
+        conv?.phoneNumber,
+        conv?.phone_number,
+      ];
+      return candidates.some((raw: any) => {
+        const storedKeys = phoneSearchKeys(raw);
+        return storedKeys.some((key) => keys.includes(key));
+      });
+    });
+    if (!match) return null;
+    return String(match._id || match.id || '') || null;
+  } catch (error) {
+    console.error('Error finding conversation by phone:', error);
+    return null;
+  }
+};
+
+
 export const getStickerLibrary = async () => {
   try {
     const response = await api.get('/conversations/stickers');

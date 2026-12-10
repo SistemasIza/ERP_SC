@@ -217,7 +217,7 @@ router.get('/:id', async (req: any, res: any) => {
     const contacts = await remindersService.getReminderContacts(
       req.params.id,
       orgId,
-      Math.min(parseInt(req.query.limit as string) || 200, 500),
+      Math.min(parseInt(req.query.limit as string) || 500, 500),
       parseInt(req.query.offset as string) || 0
     );
     const logs = await remindersService.getReminderLogs(req.params.id, orgId);

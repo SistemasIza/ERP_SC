@@ -193,6 +193,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class RemindersService {
   private activeSends: Map<string, SendState> = new Map();
+  // Se desactiva sola si la migracion que agrega whatsapp_message_id no esta aplicada.
+  private wamidTrackingAvailable: boolean | null = null;
 
   isSending(reminderId: string): boolean {
     return this.activeSends.has(reminderId);
@@ -326,7 +328,7 @@ export class RemindersService {
     return data;
   }
 
-  async getReminderContacts(reminderId: string, organizationId: string, limit = 200, offset = 0) {
+  async getReminderContacts(reminderId: string, organizationId: string, limit = 500, offset = 0) {
     const { data: contacts, error, count } = await supabase
       .from('reminder_contacts')
       .select('*', { count: 'exact' })
@@ -335,7 +337,16 @@ export class RemindersService {
       .range(offset, offset + limit - 1);
 
     if (error) throw error;
-    return { contacts: contacts || [], count: count || 0 };
+
+    let rows = contacts || [];
+    try {
+      const reminder = await this.getReminder(reminderId, organizationId);
+      if (reminder) rows = await this.enrichContactsWithDelivery(rows, reminder, organizationId);
+    } catch (enrichErr: any) {
+      console.warn('[Reminders] No se pudo enriquecer el estado de entrega:', enrichErr?.message || enrichErr);
+    }
+
+    return { contacts: rows, count: count || 0 };
   }
 
   async getAllReminderContacts(reminderId: string, organizationId: string) {
@@ -367,7 +378,152 @@ export class RemindersService {
       }
     }
 
-    return allContacts;
+    try {
+      return await this.enrichContactsWithDelivery(allContacts, reminder, organizationId);
+    } catch (enrichErr: any) {
+      console.warn('[Reminders] No se pudo enriquecer el estado de entrega:', enrichErr?.message || enrichErr);
+      return allContacts;
+    }
+  }
+
+  /**
+   * Completa el estado real de entrega de cada contacto usando la tabla `messages`.
+   *
+   * La tabla `reminder_contacts` puede no tener las columnas `whatsapp_message_id`,
+   * `delivered_at` ni `read_at` (migracion pendiente). En ese caso el envio solo
+   * guarda `sent_at`, por lo que el estado entregado/leido se deduce del mensaje
+   * saliente real registrado en el chat (mismo contenido y misma conversacion).
+   *
+   * Ademas repara en lectura los contactos antiguos que quedaron en `pending`
+   * aunque el recordatorio ya se envio (caso tipico: el UPDATE de envio fallo
+   * porque la columna `whatsapp_message_id` no existe en la base de datos).
+   */
+  private async enrichContactsWithDelivery(contacts: any[], reminder: any, organizationId: string): Promise<any[]> {
+    const list = contacts || [];
+    if (list.length === 0 || !reminder) return list;
+
+    const lastSent = reminder.last_sent_at ? new Date(reminder.last_sent_at).getTime() : null;
+    const created = reminder.created_at ? new Date(reminder.created_at).getTime() : null;
+    const anchor = lastSent ?? created;
+    if (!anchor || Number.isNaN(anchor)) return list;
+
+    const delay = Math.max(Number(reminder.delay_ms) || 3000, 500);
+    const total = Math.max(Number(reminder.total) || list.length, list.length);
+    // `last_sent_at` puede ser el inicio o el fin del envio: cubrimos ambos extremos.
+    const span = delay * total + 10 * 60 * 1000;
+    const from = new Date(anchor - span).toISOString();
+    const to = new Date(anchor + span).toISOString();
+
+    const byPhone = new Map<string, any[]>();
+    const PAGE = 1000;
+    let offset = 0;
+    let keepFetching = true;
+    while (keepFetching) {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('id, created_at, status, content, contacts(phone_number)')
+        .eq('organization_id', organizationId)
+        .eq('direction', 'outbound')
+        .gte('created_at', from)
+        .lte('created_at', to)
+        .order('created_at', { ascending: true })
+        .range(offset, offset + PAGE - 1);
+
+      if (error) break;
+      (data || []).forEach((m: any) => {
+        const stored = m.contacts?.phone_number;
+        if (!stored) return;
+        this.phoneKeys(stored).forEach((key) => {
+          const arr = byPhone.get(key) || [];
+          arr.push(m);
+          byPhone.set(key, arr);
+        });
+      });
+      if (!data || data.length < PAGE) keepFetching = false;
+      else offset += PAGE;
+    }
+
+    if (byPhone.size === 0) return list;
+
+    const usedMessageIds = new Set<string>();
+
+    return list.map((c) => {
+      const candidates = (() => {
+        for (const key of this.phoneKeys(c.phone)) {
+          const arr = byPhone.get(key);
+          if (arr && arr.length > 0) return arr;
+        }
+        return [];
+      })();
+
+      const available = candidates.filter((m) => !usedMessageIds.has(m.id));
+      if (available.length === 0) return c;
+
+      let expected: string | null = null;
+      try {
+        expected = renderTemplate(reminder.message_template || '', c.variables || {});
+      } catch {
+        expected = null;
+      }
+
+      const expectedTrimmed = expected != null ? expected.trim() : null;
+      const exactMatches = expectedTrimmed
+        ? available.filter((m) => String(m.content ?? '').trim() === expectedTrimmed)
+        : [];
+
+      // Puede haber el mismo texto en varios recordatorios (plantillas repetidas).
+      // Elegimos el mensaje mas cercano al inicio de ESTE envio.
+      let message = exactMatches.length > 1
+        ? exactMatches.reduce((best: any, m: any) => {
+            const distance = Math.abs(new Date(m.created_at).getTime() - anchor);
+            return !best || distance < best.distance ? { message: m, distance } : best;
+          }, null)?.message
+        : exactMatches[0];
+
+      // Si el recordatorio ya tiene sent_at, priorizar el mensaje mas cercano a esa hora.
+      if (!message && c.sent_at) {
+        const sentAt = new Date(c.sent_at).getTime();
+        message = available.reduce((best: any, m: any) => {
+          const distance = Math.abs(new Date(m.created_at).getTime() - sentAt);
+          return !best || distance < best.distance ? { message: m, distance } : best;
+        }, null)?.message;
+      }
+
+      if (!message) {
+        // Solo reparamos contactos "pending" cuando hay coincidencia exacta del texto:
+        // asi no marcamos como enviado un mensaje manual distinto.
+        return c;
+      }
+
+      // No convertir en "enviado" un contacto de un recordatorio que aun no ha enviado.
+      const wasAlreadyProcessed = c.status === 'sent' || c.status === 'failed' || !!c.sent_at;
+      if (!wasAlreadyProcessed && !(Number(reminder.sent) > 0 && reminder.last_sent_at)) {
+        return c;
+      }
+
+      usedMessageIds.add(message.id);
+
+      const messageStatus = String(message.status || '').toLowerCase();
+      const enriched: any = { ...c };
+
+      if (!c.sent_at) enriched.sent_at = message.created_at;
+      if (c.status !== 'failed' && messageStatus !== 'failed') enriched.status = 'sent';
+
+      if (messageStatus === 'failed') {
+        enriched.status = 'failed';
+        enriched.error_message = c.error_message || 'Meta reportó fallo de entrega';
+      } else if (messageStatus) {
+        enriched.delivery_status = messageStatus;
+        if (messageStatus === 'delivered' || messageStatus === 'read') {
+          enriched.delivered_at = c.delivered_at || message.created_at;
+        }
+        if (messageStatus === 'read') {
+          enriched.read_at = c.read_at || message.created_at;
+        }
+      }
+
+      return enriched;
+    });
   }
 
   // Claves de comparación de teléfono (con/sin prefijo de país, últimos 9 dígitos)
@@ -983,15 +1139,35 @@ export class RemindersService {
           const wamid: string | null = sendResult?.messages?.[0]?.id || sendResult?.key?.id || null;
 
           currentSent++;
-          await supabase
+
+          // Actualizacion base: no depende de columnas opcionales (wamid/delivery).
+          const sentAtIso = new Date().toISOString();
+          const { error: sentUpdateError } = await supabase
             .from('reminder_contacts')
             .update({
               status: 'sent',
-              sent_at: new Date().toISOString(),
+              sent_at: sentAtIso,
               error_message: null,
-              whatsapp_message_id: wamid,
             })
             .eq('id', contact.id);
+          if (sentUpdateError) {
+            console.error(`[Reminders] No se pudo marcar como enviado ${contact.phone}:`, sentUpdateError.message);
+          }
+
+          // El wamid es opcional: si la migracion add_wamid_tracking_to_reminder_contacts.sql
+          // todavia no se aplico, no debe impedir guardar el estado de envio.
+          if (wamid && this.wamidTrackingAvailable !== false) {
+            const { error: wamidError } = await supabase
+              .from('reminder_contacts')
+              .update({ whatsapp_message_id: wamid })
+              .eq('id', contact.id);
+            if (wamidError) {
+              this.wamidTrackingAvailable = false;
+              console.warn('[Reminders] No se pudo guardar whatsapp_message_id (columna no disponible); se omite para el resto del envio:', wamidError.message);
+            } else {
+              this.wamidTrackingAvailable = true;
+            }
+          }
 
           // Registrar en el módulo de Chat: Contacto, Conversación y Mensaje enviado
           try {

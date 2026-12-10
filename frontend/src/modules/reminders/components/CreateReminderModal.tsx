@@ -464,7 +464,7 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
       open={open}
       onClose={onClose}
       size="full"
-      className="!max-h-[85vh]"
+      className="!max-h-[calc(100dvh-2rem)]"
       title="Nuevo Recordatorio"
       subtitle="Carga contactos, personaliza el mensaje y prográma el envío automático"
       icon={<Clock className="w-5 h-5 text-accent-500" />}
