@@ -5,6 +5,7 @@ import { whatsappCloudService } from '../integrations/platform/whatsappCloudServ
 import { auditLogService } from '../audit/auditLogService';
 import { uploadChatMedia, uploadDataUrlToChatMedia } from '../system/mediaService';
 import { getMessageChangeVersion, publishMessageChange, waitForMessageChange } from './messageEvents';
+import { insertMessage } from '../../core/utils/messageInsert';
 
 const router = express.Router();
 
@@ -984,30 +985,26 @@ router.post('/:id/send', async (req, res) => {
         }
       : null;
 
-    const { data: msg } = await supabase
-      .from('messages')
-      .insert({
-        organization_id: orgId,
-        conversation_id: id,
-        contact_id: conversation.contact_id,
-        direction: 'outbound',
-        type: hasLocation ? 'location' : mediaUrl ? persistedMediaType : 'text',
-        sender_type: 'agent',
-        whatsapp_message_id: msgId,
-        content: hasLocation
-          ? JSON.stringify(locationContent)
-          : mediaUrl
-          ? JSON.stringify({
-              url: storedMediaUrl,
-              type: normalizedMediaType,
-              filename: req.body.filename || 'adjunto',
-              caption: (isBase64Media ? req.body.caption : text) || '',
-            })
-          : (text || '').trim(),
-        status: 'sent'
-      })
-      .select()
-      .single();
+    const { data: msg } = await insertMessage({
+      organization_id: orgId,
+      conversation_id: id,
+      contact_id: conversation.contact_id,
+      direction: 'outbound',
+      type: hasLocation ? 'location' : mediaUrl ? persistedMediaType : 'text',
+      sender_type: 'agent',
+      whatsapp_message_id: msgId,
+      content: hasLocation
+        ? JSON.stringify(locationContent)
+        : mediaUrl
+        ? JSON.stringify({
+            url: storedMediaUrl,
+            type: normalizedMediaType,
+            filename: req.body.filename || 'adjunto',
+            caption: (isBase64Media ? req.body.caption : text) || '',
+          })
+        : (text || '').trim(),
+      status: 'sent'
+    });
 
     savedMessage = msg;
 
@@ -1193,7 +1190,7 @@ router.post('/start', async (req, res) => {
 
     // Guardar el mensaje enviado
     if (conversation) {
-      const { error: messageError } = await supabase.from('messages').insert({
+      const { error: messageError } = await insertMessage({
         organization_id: orgId,
         conversation_id: conversation.id,
         contact_id: contact.id,

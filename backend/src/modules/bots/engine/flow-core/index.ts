@@ -3,6 +3,7 @@ import { supabase } from '../../../../core/config/supabase';
 import axios from 'axios';
 import { executeRAGNode } from '../../../../automation/nodes/knowledge/rag.node';
 import { publishMessageChange } from '../../../chat/messageEvents';
+import { insertMessage } from '../../../../core/utils/messageInsert';
 
 const PHONE_VAR_KEYWORDS = ['telefono', 'phone', 'celular'];
 
@@ -74,22 +75,18 @@ export async function handleIncomingMessage(
 
   const saveOutgoingMessage = async (type: string, content: any, waResponse: any) => {
     if (organizationConfig.conversationId && organizationConfig.contactId) {
-      const { data: savedMessage, error } = await supabase
-        .from('messages')
-        .insert({
-          organization_id: organizationConfig.organizationId,
-          conversation_id: organizationConfig.conversationId,
-          contact_id: organizationConfig.contactId,
-          direction: 'outbound',
-          type: type,
-          sender_type: 'bot',
-          flow_id: activeFlowId,
-          content: typeof content === 'string' ? content : JSON.stringify(content),
-          status: 'sent',
-          whatsapp_message_id: waResponse?.key?.id || waResponse?.messages?.[0]?.id || waResponse?.id
-        })
-        .select('id')
-        .single();
+      const { data: savedMessage, error } = await insertMessage({
+        organization_id: organizationConfig.organizationId,
+        conversation_id: organizationConfig.conversationId,
+        contact_id: organizationConfig.contactId,
+        direction: 'outbound',
+        type: type,
+        sender_type: 'bot',
+        flow_id: activeFlowId,
+        content: typeof content === 'string' ? content : JSON.stringify(content),
+        status: 'sent',
+        whatsapp_message_id: waResponse?.key?.id || waResponse?.messages?.[0]?.id || waResponse?.id
+      });
       if (error) console.error('[Flow Engine] Error saving outbound message:', error);
 
       await supabase

@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { supabase } from '../../core/config/supabase';
 import { multiWhatsAppService } from '../integrations/multiWhatsAppService';
 import { whatsappCloudService } from '../integrations/platform/whatsappCloudService';
+import { insertMessage } from '../../core/utils/messageInsert';
 
 const PHONE_HEADER_PATTERN = /cel|celular|telefono|tel[eé]fono|phone|movil|m[oó]vil|whatsapp|numero|n[uú]mero|mobile|contacto/i;
 
@@ -1245,7 +1246,7 @@ export class RemindersService {
 
               // 3. Insertar mensaje en la conversación
               if (conv?.id) {
-                await supabase.from('messages').insert({
+                await insertMessage({
                   organization_id: orgId,
                   conversation_id: conv.id,
                   contact_id: dbContact.id,

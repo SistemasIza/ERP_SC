@@ -3,6 +3,7 @@ import { messageTemplatesService } from './messageTemplates.service';
 import { whatsappCloudService } from '../integrations/platform/whatsappCloudService';
 import { supabase } from '../../core/config/supabase';
 import { publishMessageChange } from '../chat/messageEvents';
+import { insertMessage } from '../../core/utils/messageInsert';
 
 
 const router = express.Router();
@@ -192,7 +193,7 @@ router.post('/send-template', async (req: any, res: any) => {
 
       if (conversation) {
         const wamid = result?.messages?.[0]?.id || null;
-        const { error: messageError } = await supabase.from('messages').insert({
+        const { error: messageError } = await insertMessage({
           organization_id: orgId,
           conversation_id: conversation.id,
           contact_id: contact.id,
