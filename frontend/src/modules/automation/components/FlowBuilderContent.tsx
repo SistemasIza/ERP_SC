@@ -1190,8 +1190,20 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                                     updateNodeData({ buttons: newBtns });
                                   }}
                                   placeholder={`Opción ${idx + 1}`}
-                                  className="w-full px-4 py-2.5 bg-transparent text-xs font-bold text-slate-900 dark:text-white outline-none"
+                                  className="w-full px-4 py-2.5 pr-10 bg-transparent text-xs font-bold text-slate-900 dark:text-white outline-none"
                                 />
+                                <span
+                                  className={`absolute right-2 top-1/2 -translate-y-1/2 text-[8px] font-black pointer-events-none ${
+                                    (btn.text || '').length > 24
+                                      ? 'text-rose-500'
+                                      : (btn.text || '').length > 20
+                                        ? 'text-amber-500'
+                                        : 'text-slate-300 dark:text-slate-600'
+                                  }`}
+                                  title="WhatsApp permite 20 caracteres en botones rápidos y 24 en listas. Si te pasas, el bot enviará la lista como texto numerado sin cortar el mensaje."
+                                >
+                                  {(btn.text || '').length}
+                                </span>
                               </div>
                               <button
                                 type="button"

@@ -37,11 +37,11 @@ const playTone = (
   frequency: number,
   start: number,
   duration: number,
-  volume = 0.12
+  volume = 0.35
 ) => {
   const oscillator = ctx.createOscillator();
   const gain = ctx.createGain();
-  oscillator.type = 'sine';
+  oscillator.type = 'triangle';
   oscillator.frequency.value = frequency;
   gain.gain.setValueAtTime(0.0001, start);
   gain.gain.exponentialRampToValueAtTime(volume, start + 0.02);
@@ -53,7 +53,7 @@ const playTone = (
 };
 
 /**
- * Reproduce el sonido de alerta (patrón "ding-dong" repetido 3 veces).
+ * Reproduce el sonido de alerta (campana "ding-dong" repetida 4 veces).
  * Se limita a un sonido cada SOUND_THROTTLE_MS para no saturar al agente
  * cuando llegan varias alertas seguidas.
  */
@@ -66,9 +66,11 @@ export const playAlertSound = () => {
   if (ctx) {
     try {
       const t = ctx.currentTime;
-      [0, 0.4, 0.8].forEach((offset) => {
-        playTone(ctx, 880, t + offset, 0.18);
-        playTone(ctx, 1174.66, t + offset + 0.12, 0.18);
+      [0, 0.38, 0.76, 1.14].forEach((offset) => {
+        playTone(ctx, 880, t + offset, 0.18, 0.4);
+        playTone(ctx, 1174.66, t + offset + 0.12, 0.2, 0.32);
+        // Armónico agudo para que la campana se perciba más "brillante"
+        playTone(ctx, 1760, t + offset, 0.1, 0.12);
       });
     } catch {
       // Audio no disponible: ignorar silenciosamente

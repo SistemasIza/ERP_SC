@@ -420,9 +420,36 @@ config: {
         },
       });
 
-      // Probamos primero botones nativos (<=3 opciones). Si Meta los rechaza
-      // (p.ej. sesión fuera de 24h), caemos al listado interactivo.
-      if (allButtons.length <= 3) {
+      // Límites reales de Meta: quick replies nativos = máx. 3 botones y títulos
+      // de 20 caracteres; list interactivo = máx. 10 filas y títulos de 24.
+      // Si algún título excede el límite del formato, se usa texto numerado
+      // (sin límite de caracteres) para no cortar el mensaje de las opciones.
+      const optionTitle = (btn: any, i: number) => String(btn?.title || btn?.text || `Opción ${i + 1}`);
+      const maxTitleLen = allButtons.reduce((max: number, btn: any, i: number) => Math.max(max, optionTitle(btn, i).length), 0);
+      const canUseNativeButtons = allButtons.length <= 3 && maxTitleLen <= 20;
+      const canUseList = allButtons.length <= 10 && maxTitleLen <= 24;
+
+      const sendNumberedText = async () => {
+        const numberedResponse = await axios({
+          method: 'POST',
+          url,
+          headers: {
+            'Authorization': `Bearer ${config.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          data: {
+            messaging_product: 'whatsapp',
+            to: phoneNumber,
+            type: 'text',
+            text: { body: buildNumberedText() },
+          },
+        });
+        return { ...numberedResponse.data, buttonMapping, isNumericButtons: true };
+      };
+
+      // Probamos primero botones nativos (<=3 opciones, títulos <=20). Si Meta
+      // los rechaza (p.ej. sesión fuera de 24h), caemos al listado interactivo.
+      if (canUseNativeButtons) {
         try {
           const response = await axios({
             method: 'POST',
@@ -445,47 +472,33 @@ config: {
         }
       }
 
-      // Try sending the native list interactive message.
-      try {
-        const response = await axios({
-          method: 'POST',
-          url,
-          headers: {
-            'Authorization': `Bearer ${config.accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          data: {
-            messaging_product: 'whatsapp',
-            to: phoneNumber,
-            type: 'interactive',
-            interactive: buildListInteractive(),
-          },
-        });
-
-        return { ...response.data, buttonMapping, isNumericButtons: true };
-      } catch (error: any) {
-        const metaErr = error?.response?.data?.error;
-        console.error(`[WhatsApp Cloud] List message FAILED:`, metaErr ? `${metaErr.code}: ${metaErr.message}` : error.message);
-
-        // Fallback: numbered text list so no option is lost.
-        const numberedMessage = buildNumberedText();
-        const fallbackResponse = await axios({
-          method: 'POST',
-          url,
-          headers: {
-            'Authorization': `Bearer ${config.accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          data: {
-            messaging_product: 'whatsapp',
+      // List interactive nativo (<=10 filas, títulos <=24).
+      if (canUseList) {
+        try {
+          const response = await axios({
+            method: 'POST',
+            url,
+            headers: {
+              'Authorization': `Bearer ${config.accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            data: {
+              messaging_product: 'whatsapp',
               to: phoneNumber,
-              type: 'text',
-              text: { body: numberedMessage },
+              type: 'interactive',
+              interactive: buildListInteractive(),
             },
           });
 
-          return { ...fallbackResponse.data, buttonMapping, isNumericButtons: true };
+          return { ...response.data, buttonMapping, isNumericButtons: true };
+        } catch (error: any) {
+          const metaErr = error?.response?.data?.error;
+          console.error(`[WhatsApp Cloud] List message FAILED:`, metaErr ? `${metaErr.code}: ${metaErr.message}` : error.message);
         }
+      }
+
+      // Texto numerado: conserva los títulos completos sin límite de caracteres.
+      return sendNumberedText();
       },
 
       sendMediaMessage: async (to: string, url: string, options?: any) => {
