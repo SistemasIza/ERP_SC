@@ -12,6 +12,7 @@ import {
   MarkerType,
 } from '@xyflow/react';
 import { useMemo } from 'react';
+import { graphemeLength } from '../../../utils/text';
 import '@xyflow/react/dist/style.css';
 
 import { TriggerNode } from './TriggerNode';
@@ -1194,15 +1195,15 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                                 />
                                 <span
                                   className={`absolute right-2 top-1/2 -translate-y-1/2 text-[8px] font-black pointer-events-none ${
-                                    (btn.text || '').length > 24
+                                    graphemeLength(btn.text || '') > 24
                                       ? 'text-rose-500'
-                                      : (btn.text || '').length > 20
+                                      : graphemeLength(btn.text || '') > 20
                                         ? 'text-amber-500'
                                         : 'text-slate-300 dark:text-slate-600'
                                   }`}
                                   title="WhatsApp permite 20 caracteres en botones rápidos y 24 en listas. Si te pasas, el bot enviará la lista como texto numerado sin cortar el mensaje."
                                 >
-                                  {(btn.text || '').length}
+                                  {graphemeLength(btn.text || '')}
                                 </span>
                               </div>
                               <button

@@ -17,6 +17,7 @@ import { uploadChatMedia } from '../system/mediaService';
 import { convertToOggOpus } from './platform/whatsappCloudService';
 import { io } from '../../api';
 import { publishMessageChange } from '../chat/messageEvents';
+import { graphemeLength, sliceGraphemes } from '../../core/utils/text';
 
 interface WhatsAppConnection {
   id: string;
@@ -768,12 +769,12 @@ export class MultiWhatsAppService {
         // de 24 caracteres: si alguna opción es más larga, se usa texto
         // numerado para no cortar el mensaje.
         const maxTitleLen = buttons.reduce((max: number, btn: any, i: number) =>
-          Math.max(max, String(btn?.text || btn?.title || `Opción ${i + 1}`).length), 0);
+          Math.max(max, graphemeLength(String(btn?.text || btn?.title || `Opción ${i + 1}`))), 0);
         if (buttons.length <= 10 && maxTitleLen <= 24 && connection.socket) {
           const rows = buttons.map((btn: any, index: number) => ({
-            title: (btn.text || btn.title || `Opción ${index + 1}`).substring(0, 24),
+            title: sliceGraphemes(btn.text || btn.title || `Opción ${index + 1}`, 24),
             rowId: btn.id || `btn_${index}`,
-            description: btn.description ? btn.description.substring(0, 72) : undefined,
+            description: btn.description ? sliceGraphemes(btn.description, 72) : undefined,
           }));
 
           if (options?.showBackButton && rows.length < 10) {

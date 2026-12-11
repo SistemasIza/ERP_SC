@@ -14,6 +14,7 @@ import { BasePlatformService, PlatformConnection, PlatformMessage, PlatformServi
 import { supabase } from '../../../core/config/supabase';
 import { handleIncomingMessage } from '../../bots/engine/flow-core';
 import { publishMessageChange } from '../../chat/messageEvents';
+import { graphemeLength, sliceGraphemes } from '../../../core/utils/text';
 
 // Binario de ffmpeg: variable de entorno, binario empaquetado (ffmpeg-static)
 // o el del sistema. Sin ffmpeg no se puede generar el ogg/opus que WhatsApp
@@ -379,8 +380,8 @@ config: {
       const buildListInteractive = () => {
         const rows = allButtons.map((btn, index) => ({
           id: btn.id || `btn_${index}`,
-          title: (btn.title || btn.text || `Opción ${index + 1}`).substring(0, 24),
-          description: btn.description ? btn.description.substring(0, 72) : undefined,
+          title: sliceGraphemes(btn.title || btn.text || `Opción ${index + 1}`, 24),
+          description: btn.description ? sliceGraphemes(btn.description, 72) : undefined,
         }));
 
         const sections: any[] = [];
@@ -393,10 +394,10 @@ config: {
 
         return {
           type: 'list',
-          header: { type: 'text', text: catalogTitle.substring(0, 60) },
-          body: { text: (bodyText || '').substring(0, 1024) },
+          header: { type: 'text', text: sliceGraphemes(catalogTitle, 60) },
+          body: { text: sliceGraphemes(bodyText || '', 1024) },
           action: {
-            button: buttonLabel.substring(0, 20),
+            button: sliceGraphemes(buttonLabel, 20),
             sections,
           },
         };
@@ -407,14 +408,14 @@ config: {
       // opciones), y de paso le da los botones "reales" clickeables de WhatsApp.
       const buildNativeButtons = () => ({
         type: 'button',
-        header: { type: 'text', text: catalogTitle.substring(0, 60) },
-        body: { text: (bodyText || '').substring(0, 1024) },
+        header: { type: 'text', text: sliceGraphemes(catalogTitle, 60) },
+        body: { text: sliceGraphemes(bodyText || '', 1024) },
         action: {
           buttons: allButtons.map((btn, index) => ({
             type: 'reply',
             reply: {
               id: btn.id || `btn_${index}`,
-              title: (btn.title || btn.text || `Opción ${index + 1}`).substring(0, 20),
+              title: sliceGraphemes(btn.title || btn.text || `Opción ${index + 1}`, 20),
             },
           })),
         },
@@ -425,7 +426,7 @@ config: {
       // Si algún título excede el límite del formato, se usa texto numerado
       // (sin límite de caracteres) para no cortar el mensaje de las opciones.
       const optionTitle = (btn: any, i: number) => String(btn?.title || btn?.text || `Opción ${i + 1}`);
-      const maxTitleLen = allButtons.reduce((max: number, btn: any, i: number) => Math.max(max, optionTitle(btn, i).length), 0);
+      const maxTitleLen = allButtons.reduce((max: number, btn: any, i: number) => Math.max(max, graphemeLength(optionTitle(btn, i))), 0);
       const canUseNativeButtons = allButtons.length <= 3 && maxTitleLen <= 20;
       const canUseList = allButtons.length <= 10 && maxTitleLen <= 24;
 
