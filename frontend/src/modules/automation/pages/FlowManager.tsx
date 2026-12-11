@@ -214,8 +214,8 @@ export const FlowManager = () => {
         return (
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2">
-              <span className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider border ${flow.matchingStrategy === 'flexible' ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-accent-50 text-accent-600 border-accent-100'}`}>
-                {flow.matchingStrategy === 'flexible' ? 'Inteligente' : 'Estricto'}
+              <span className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider border ${flow.matchingStrategy === 'flexible' ? 'bg-amber-50 text-amber-600 border-amber-100' : flow.matchingStrategy === 'always' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-accent-50 text-accent-600 border-accent-100'}`}>
+                {flow.matchingStrategy === 'flexible' ? 'Inteligente' : flow.matchingStrategy === 'always' ? 'Siempre' : 'Estricto'}
               </span>
               <span className="text-[10px] font-bold text-slate-400">{flow.nodes?.length || 0} nodos · {flow.edges?.length || 0} rutas</span>
             </div>

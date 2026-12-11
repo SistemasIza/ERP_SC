@@ -198,6 +198,7 @@ router.post('/send-template', async (req: any, res: any) => {
           contact_id: contact.id,
           direction: 'outbound',
           type: 'text',
+          sender_type: 'agent',
           whatsapp_message_id: wamid,
           content: (templatePreview && String(templatePreview).trim())
             || `[Plantilla: ${templateName}]`,

@@ -22,6 +22,7 @@ interface UsageHistoryItem {
   reminders?: number;
   replies?: number;
   mass?: number;
+  bot?: number;
   replyCost?: number;
   massCost?: number;
   estimatedCost?: number;
@@ -44,12 +45,17 @@ interface UsageData {
   };
   contacts: { total: number };
   conversations: { total: number; open: number };
+  bot?: {
+    messagesSent: number;
+    conversations: number;
+    flows?: { id: string; name: string; messages: number; conversations: number; estimated: number }[];
+  };
   automations: { executions: number; completed: number };
   costs?: {
     currency: string;
     approximate: boolean;
     rates: { reply: number; mass: number };
-    replies: { count: number; estimated: number };
+    replies: { count: number; agent?: number; bot?: number; estimated: number };
     mass: { count: number; campaigns: number; reminders: number; estimated: number };
     total: number;
   };
@@ -164,6 +170,19 @@ export const Usage = () => {
   const currentMonth = new Date().toISOString().slice(0, 7);
   const monthLabel = formatMonth(data?.period.start.slice(0, 7) || currentMonth);
 
+  // Desglose de consumo: recibidos / respuestas (agente vs bot) / masivos
+  const replyBillable = data?.costs?.replies.count
+    ?? Math.max((data?.messages.sent ?? 0) - (data?.costs?.mass.reminders ?? 0), 0);
+  const botMessages = data?.bot?.messagesSent ?? data?.costs?.replies.bot ?? 0;
+  const botConversations = data?.bot?.conversations ?? 0;
+  const agentReplies = Math.max(data?.costs?.replies.agent ?? (replyBillable - botMessages), 0);
+  const massCount = data?.costs?.mass.count ?? 0;
+  const massCampaigns = data?.costs?.mass.campaigns ?? 0;
+  const massReminders = data?.costs?.mass.reminders ?? 0;
+  const replyRate = data?.costs?.rates.reply ?? 0;
+  const agentReplyCost = agentReplies * replyRate;
+  const botReplyCost = botMessages * replyRate;
+
   if (loading) {
     return <PageLoader sectionName="Uso y consumo" />;
   }
@@ -173,7 +192,7 @@ export const Usage = () => {
       <PageHeader
         title="Uso y"
         highlight="Consumo"
-        description="Métricas reales de tu organización calculadas desde tus mensajes, canales, contactos y automatizaciones."
+        description="Métricas reales de tu organización: mensajes recibidos, respuestas de agentes y bot, envíos masivos, canales y contactos."
         icon={Activity}
         meta={[{ label: 'Período', value: monthLabel, icon: CalendarDays, color: 'accent' }]}
         action={
@@ -211,20 +230,27 @@ export const Usage = () => {
           <div className="space-y-4 pt-3">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <UsageCard
-                title="Mensajes enviados"
-                value={formatNumber(data.messages.sent)}
-                subtitle={`${formatNumber(data.messages.received)} recibidos este mes`}
+                title="Mensajes recibidos"
+                value={formatNumber(data.messages.received)}
+                subtitle="Mensajes enviados por clientes este mes"
+                icon={Inbox}
+                tone="emerald"
+                trend={data.messages.receivedTrend}
+              />
+              <UsageCard
+                title="Respuestas enviadas"
+                value={formatNumber(replyBillable)}
+                subtitle={`${formatNumber(agentReplies)} de agentes · ${formatNumber(botMessages)} del bot`}
                 icon={Send}
                 tone="blue"
                 trend={data.messages.sentTrend}
               />
               <UsageCard
-                title="Mensajes recibidos"
-                value={formatNumber(data.messages.received)}
-                subtitle={`${formatNumber(data.messages.total)} mensajes en total`}
-                icon={Inbox}
-                tone="emerald"
-                trend={data.messages.receivedTrend}
+                title="Envíos masivos"
+                value={formatNumber(massCount)}
+                subtitle={`${formatNumber(massCampaigns)} campañas · ${formatNumber(massReminders)} recordatorios`}
+                icon={Megaphone}
+                tone="violet"
               />
               <UsageCard
                 title="Canales activos"
@@ -235,25 +261,18 @@ export const Usage = () => {
                     : `${formatNumber(data.connections.total)} canales configurados`
                 }
                 icon={Globe}
-                tone="violet"
+                tone="amber"
                 progress={
                   data.connections.limit
                     ? (data.connections.active / data.connections.limit) * 100
                     : undefined
                 }
               />
-              <UsageCard
-                title="Contactos"
-                value={formatNumber(data.contacts.total)}
-                subtitle="Registrados en tu organización"
-                icon={Users}
-                tone="amber"
-              />
             </div>
 
             <Card>
-              <div className="grid grid-cols-1 divide-y divide-slate-100 dark:divide-slate-800 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                <div className="flex items-center gap-3 p-3 sm:p-4">
+              <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 sm:gap-4 sm:p-4 xl:grid-cols-5">
+                <div className="flex items-center gap-3">
                   <div className="rounded-xl bg-slate-100 p-2.5 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                     <MessageSquare className="h-4 w-4" />
                   </div>
@@ -270,9 +289,43 @@ export const Usage = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 p-3 sm:p-4">
+                <div className="flex items-center gap-3">
+                  <div className="rounded-xl bg-slate-100 p-2.5 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                    <Users className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                      Contactos
+                    </p>
+                    <p className="text-lg font-black text-slate-900 dark:text-white">
+                      {formatNumber(data.contacts.total)}
+                      <span className="ml-1.5 text-xs font-semibold text-slate-400 dark:text-slate-500">
+                        registrados
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
                   <div className="rounded-xl bg-slate-100 p-2.5 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                     <Bot className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                      Bot
+                    </p>
+                    <p className="text-lg font-black text-slate-900 dark:text-white">
+                      {formatNumber(botMessages)}
+                      <span className="ml-1.5 text-xs font-semibold text-slate-400 dark:text-slate-500">
+                        msgs · {formatNumber(botConversations)} chats
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="rounded-xl bg-slate-100 p-2.5 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                    <Activity className="h-4 w-4" />
                   </div>
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
@@ -287,7 +340,7 @@ export const Usage = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 p-3 sm:p-4">
+                <div className="flex items-center gap-3">
                   <div className="rounded-xl bg-slate-100 p-2.5 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                     <AlertCircle className="h-4 w-4" />
                   </div>
@@ -311,10 +364,10 @@ export const Usage = () => {
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 dark:text-white">
-                      Costos estimados
+                      Desglose de consumo
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Respuestas y envíos masivos del mes
+                      Recibidos, respuestas (agentes y bot) y envíos masivos del mes
                     </p>
                   </div>
                   <span className="rounded-lg bg-amber-50 px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
@@ -322,17 +375,33 @@ export const Usage = () => {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
                   <div className="rounded-xl border border-slate-100 p-4 dark:border-slate-800/60">
                     <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                      <MessageSquare className="h-4 w-4 text-blue-500" />
-                      <span className="text-[10px] font-black uppercase tracking-widest">Respuestas</span>
+                      <Inbox className="h-4 w-4 text-emerald-500" />
+                      <span className="text-[10px] font-black uppercase tracking-widest">Recibidos</span>
                     </div>
                     <p className="mt-2 text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                      {formatCurrency(data.costs.replies.estimated)}
+                      {formatNumber(data.messages.received)}
                     </p>
                     <p className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      {formatNumber(data.costs.replies.count)} mensajes respondidos
+                      Mensajes de clientes
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
+                      Sin costo
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-100 p-4 dark:border-slate-800/60">
+                    <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                      <Users className="h-4 w-4 text-blue-500" />
+                      <span className="text-[10px] font-black uppercase tracking-widest">Respuestas agente</span>
+                    </div>
+                    <p className="mt-2 text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+                      {formatCurrency(agentReplyCost)}
+                    </p>
+                    <p className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {formatNumber(agentReplies)} mensajes respondidos
                     </p>
                     <p className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
                       Tarifa: {formatCurrency(data.costs.rates.reply)} / mensaje
@@ -341,7 +410,23 @@ export const Usage = () => {
 
                   <div className="rounded-xl border border-slate-100 p-4 dark:border-slate-800/60">
                     <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                      <Megaphone className="h-4 w-4 text-violet-500" />
+                      <Bot className="h-4 w-4 text-violet-500" />
+                      <span className="text-[10px] font-black uppercase tracking-widest">Respuestas bot</span>
+                    </div>
+                    <p className="mt-2 text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+                      {formatCurrency(botReplyCost)}
+                    </p>
+                    <p className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {formatNumber(botMessages)} mensajes del bot
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
+                      {formatNumber(botConversations)} conversaciones atendidas
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-100 p-4 dark:border-slate-800/60">
+                    <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                      <Megaphone className="h-4 w-4 text-amber-500" />
                       <span className="text-[10px] font-black uppercase tracking-widest">Envíos masivos</span>
                     </div>
                     <p className="mt-2 text-2xl font-black tracking-tight text-slate-900 dark:text-white">
@@ -367,19 +452,70 @@ export const Usage = () => {
                       {formatCurrency(data.costs.total)}
                     </p>
                     <p className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Respuestas + envíos masivos
+                      Agentes + bot + masivos
                     </p>
                     <p className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
-                      Tarifa masiva: {formatCurrency(data.costs.rates.mass)} / mensaje
+                      Masivos: {formatCurrency(data.costs.rates.mass)} / mensaje
                     </p>
                   </div>
                 </div>
 
                 <p className="mt-3 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
-                  Cálculo aproximado con tarifas referenciales de WhatsApp: respuestas a
-                  S/ {data.costs.rates.reply.toFixed(2)} y envíos masivos a S/ {data.costs.rates.mass.toFixed(2)}
-                  por mensaje. Puedes ajustar ambas tarifas desde las variables de entorno del backend.
+                  Cálculo aproximado con tarifas referenciales de WhatsApp: cada respuesta
+                  (agente o bot) a S/ {data.costs.rates.reply.toFixed(2)} y cada envío masivo
+                  a S/ {data.costs.rates.mass.toFixed(2)} por mensaje. Los mensajes recibidos
+                  no generan costo. Puedes ajustar las tarifas desde las variables de entorno
+                  del backend (WHATSAPP_REPLY_COST_PEN y WHATSAPP_MASS_COST_PEN).
                 </p>
+              </Card>
+            )}
+
+            {(data.bot?.flows?.length ?? 0) > 0 && (
+              <Card>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 dark:text-white">
+                      Mensajes del bot por flujo
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Qué flujos están enviando mensajes este mes
+                    </p>
+                  </div>
+                  <span className="rounded-lg bg-violet-50 px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-violet-600 dark:bg-violet-500/10 dark:text-violet-400">
+                    {formatNumber(data.bot!.messagesSent)} msgs en total
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {data.bot!.flows!.slice(0, 8).map((flow) => (
+                    <div
+                      key={flow.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 px-4 py-3 transition-colors hover:bg-slate-50 dark:border-slate-800/60 dark:hover:bg-slate-800/40"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="rounded-xl bg-violet-50 p-2 text-violet-500 dark:bg-violet-500/10 dark:text-violet-400">
+                          <Bot className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-slate-700 dark:text-slate-200">
+                            {flow.name}
+                          </p>
+                          <p className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                            {formatNumber(flow.conversations)} conversaciones
+                          </p>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm font-black text-slate-900 dark:text-white">
+                          {formatNumber(flow.messages)}
+                        </p>
+                        <p className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                          {formatCurrency(flow.estimated)} est.
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </Card>
             )}
 
@@ -413,6 +549,11 @@ export const Usage = () => {
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
                       <Send className="h-3.5 w-3.5 text-blue-500" />
                       {formatNumber(item.replies ?? item.sent)} respuestas
+                      {(item.bot ?? 0) > 0 && (
+                        <span className="text-[10px] font-bold text-violet-500 dark:text-violet-400">
+                          ({formatNumber(item.bot!)} bot)
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
                       <Inbox className="h-3.5 w-3.5 text-emerald-500" />

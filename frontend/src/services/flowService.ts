@@ -21,7 +21,7 @@ export interface FlowBot {
   };
   assignedTo?: string;
   isDefault: boolean;
-  matchingStrategy?: 'strict' | 'flexible';
+  matchingStrategy?: 'strict' | 'flexible' | 'always';
   reactivationTime?: number;
   updated_at?: string;
   created_at?: string;
@@ -44,7 +44,7 @@ export interface CreateFlowData {
   };
   nodes?: any[];
   edges?: any[];
-  matchingStrategy?: 'strict' | 'flexible';
+  matchingStrategy?: 'strict' | 'flexible' | 'always';
   reactivationTime?: number;
 }
 

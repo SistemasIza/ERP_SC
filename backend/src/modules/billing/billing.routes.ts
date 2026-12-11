@@ -256,6 +256,28 @@ router.get('/usage', async (req: Request, res: Response) => {
     const previousStart = new Date(Date.UTC(year, month - 1, 1));
     const historyStart = new Date(Date.UTC(year, month - 5, 1));
 
+    // Consulta mensajes con fallback: si la columna sender_type aún no existe
+    // (migración pendiente), reintenta sin ella para no romper el reporte.
+    const fetchMessageRows = async (columns: string, startISO: string, endISO: string) => {
+      const run = (cols: string) =>
+        supabase
+          .from('messages')
+          .select(cols)
+          .eq('organization_id', orgId)
+          .gte('created_at', startISO)
+          .lt('created_at', endISO);
+      let { data, error } = await run(columns);
+      if (error && (columns.includes('sender_type') || columns.includes('flow_id'))) {
+        const fallbackCols = columns
+          .split(',')
+          .map((c) => c.trim())
+          .filter((c) => c !== 'sender_type' && c !== 'flow_id')
+          .join(', ');
+        ({ data, error } = await run(fallbackCols));
+      }
+      return (data || []) as any[];
+    };
+
     const [
       orgResult,
       currentMessagesResult,
@@ -272,9 +294,9 @@ router.get('/usage', async (req: Request, res: Response) => {
       historyReminderLogsResult,
     ] = await Promise.allSettled([
       supabase.from('organizations').select('plan, max_whatsapp_connections').eq('id', orgId).single(),
-      supabase.from('messages').select('direction, status').eq('organization_id', orgId).gte('created_at', periodStart.toISOString()).lt('created_at', periodEnd.toISOString()),
-      supabase.from('messages').select('direction').eq('organization_id', orgId).gte('created_at', previousStart.toISOString()).lt('created_at', periodStart.toISOString()),
-      supabase.from('messages').select('direction, created_at').eq('organization_id', orgId).gte('created_at', historyStart.toISOString()).lt('created_at', periodEnd.toISOString()),
+      fetchMessageRows('direction, status, sender_type, conversation_id, flow_id', periodStart.toISOString(), periodEnd.toISOString()),
+      fetchMessageRows('direction', previousStart.toISOString(), periodStart.toISOString()),
+      fetchMessageRows('direction, created_at, sender_type', historyStart.toISOString(), periodEnd.toISOString()),
       supabase.from('conversations').select('id', { count: 'exact', head: true }).eq('organization_id', orgId),
       supabase.from('conversations').select('id', { count: 'exact', head: true }).eq('organization_id', orgId).eq('status', 'open'),
       supabase.from('conversations').select('created_at').eq('organization_id', orgId).gte('created_at', historyStart.toISOString()).lt('created_at', periodEnd.toISOString()),
@@ -301,9 +323,9 @@ router.get('/usage', async (req: Request, res: Response) => {
       result.status === 'fulfilled' ? result.value : null;
 
     const org = unwrap(orgResult)?.data || null;
-    const currentMessages = (unwrap(currentMessagesResult)?.data || []) as any[];
-    const previousMessages = (unwrap(previousMessagesResult)?.data || []) as any[];
-    const historyMessages = (unwrap(historyMessagesResult)?.data || []) as any[];
+    const currentMessages = (unwrap(currentMessagesResult) || []) as any[];
+    const previousMessages = (unwrap(previousMessagesResult) || []) as any[];
+    const historyMessages = (unwrap(historyMessagesResult) || []) as any[];
     const historyConversations = (unwrap(historyConversationsResult)?.data || []) as any[];
     const whatsappConnections = (unwrap(whatsappConnectionsResult)?.data || []) as any[];
     const platformConnections = (unwrap(platformConnectionsResult)?.data || []) as any[];
@@ -345,9 +367,54 @@ router.get('/usage', async (req: Request, res: Response) => {
       0
     );
     const massCount = campaignSent + reminderSent;
+
+    // Consumo del bot: mensajes salientes originados por el flujo/chatbot.
+    // Los mensajes históricos (sender_type NULL) se cuentan como respuestas
+    // de agente para no perderlos del total facturable.
+    const botMessages = currentMessages.filter(
+      (message) => message.direction === 'outbound' && message.sender_type === 'bot'
+    );
+    const botSent = botMessages.length;
+    const botConversations = new Set(
+      botMessages.map((message) => message.conversation_id).filter(Boolean)
+    ).size;
+
+    // Consumo del bot por flujo: mensajes enviados por cada flujo activo.
+    const botFlowStats = new Map<string, { messages: number; conversations: Set<string> }>();
+    for (const message of botMessages) {
+      const flowId = message.flow_id || 'unknown';
+      const entry = botFlowStats.get(flowId) || { messages: 0, conversations: new Set<string>() };
+      entry.messages += 1;
+      if (message.conversation_id) entry.conversations.add(message.conversation_id);
+      botFlowStats.set(flowId, entry);
+    }
+
+    const flowIds = [...botFlowStats.keys()].filter((id) => id !== 'unknown');
+    const flowNames = new Map<string, string>();
+    if (flowIds.length > 0) {
+      const { data: flows } = await supabase
+        .from('flows')
+        .select('id, name')
+        .eq('organization_id', orgId)
+        .in('id', flowIds);
+      (flows || []).forEach((flow: any) => flowNames.set(flow.id, flow.name));
+    }
+
+    const botFlows = [...botFlowStats.entries()]
+      .map(([id, stats]) => ({
+        id,
+        name: id === 'unknown' ? 'Sin flujo / histórico' : (flowNames.get(id) || 'Flujo eliminado'),
+        messages: stats.messages,
+        conversations: stats.conversations.size,
+        estimated: round2(stats.messages * REPLY_COST_PEN),
+      }))
+      .sort((a, b) => b.messages - a.messages);
+
+    // Respuestas facturables = salidas reactivas (agente + bot).
     // Los recordatorios también guardan un mensaje saliente; se descuentan para
     // no contarlos a la vez como respuesta y como envío masivo.
-    const replyCount = Math.max(sent - reminderSent, 0);
+    const agentReplyCount = Math.max(sent - reminderSent - botSent, 0);
+    const replyCount = agentReplyCount + botSent;
     const replyCost = round2(replyCount * REPLY_COST_PEN);
     const massCost = round2(massCount * MASS_COST_PEN);
 
@@ -379,6 +446,7 @@ router.get('/usage', async (req: Request, res: Response) => {
       conversations: number;
       campaigns: number;
       reminders: number;
+      bot: number;
     }> = {};
     for (let i = 0; i < 6; i++) {
       const date = new Date(Date.UTC(year, month - 5 + i, 1));
@@ -389,14 +457,19 @@ router.get('/usage', async (req: Request, res: Response) => {
         conversations: 0,
         campaigns: 0,
         reminders: 0,
+        bot: 0,
       };
     }
 
     historyMessages.forEach((message: any) => {
       const key = monthKey(message.created_at);
       if (!historyMap[key]) return;
-      if (message.direction === 'outbound') historyMap[key].sent += 1;
-      else historyMap[key].received += 1;
+      if (message.direction === 'outbound') {
+        historyMap[key].sent += 1;
+        if (message.sender_type === 'bot') historyMap[key].bot += 1;
+      } else {
+        historyMap[key].received += 1;
+      }
       historyMap[key].total += 1;
     });
 
@@ -458,6 +531,11 @@ router.get('/usage', async (req: Request, res: Response) => {
       },
       contacts: { total: totalContacts },
       conversations: { total: totalConversations, open: openConversations },
+      bot: {
+        messagesSent: botSent,
+        conversations: botConversations,
+        flows: botFlows,
+      },
       automations: {
         executions: flowExecutions.length,
         completed: flowExecutions.filter((execution) => execution.status === 'completed').length,
@@ -466,7 +544,7 @@ router.get('/usage', async (req: Request, res: Response) => {
         currency: 'PEN',
         approximate: true,
         rates: { reply: REPLY_COST_PEN, mass: MASS_COST_PEN },
-        replies: { count: replyCount, estimated: replyCost },
+        replies: { count: replyCount, agent: agentReplyCount, bot: botSent, estimated: replyCost },
         mass: {
           count: massCount,
           campaigns: campaignSent,

@@ -68,6 +68,10 @@ export async function handleIncomingMessage(
 
   const contactJid = organizationConfig.senderJid || (contactData as any)?.custom_attributes?.whatsapp_jid;
 
+  // Flujo activo en esta ejecución: etiqueta los mensajes salientes con flow_id
+  // para medir el consumo del bot por flujo en /api/billing/usage.
+  let activeFlowId: string | null = null;
+
   const saveOutgoingMessage = async (type: string, content: any, waResponse: any) => {
     if (organizationConfig.conversationId && organizationConfig.contactId) {
       const { data: savedMessage, error } = await supabase
@@ -78,6 +82,8 @@ export async function handleIncomingMessage(
           contact_id: organizationConfig.contactId,
           direction: 'outbound',
           type: type,
+          sender_type: 'bot',
+          flow_id: activeFlowId,
           content: typeof content === 'string' ? content : JSON.stringify(content),
           status: 'sent',
           whatsapp_message_id: waResponse?.key?.id || waResponse?.messages?.[0]?.id || waResponse?.id
@@ -546,8 +552,14 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
     }
   };
 
+  // Estrategia de coincidencia de un flujo ('strict' | 'flexible' | 'always').
+  const flowStrategy = (f: any): string => {
+    const tNode = (f.nodes || []).find((n: any) => n.type === 'trigger') || (f.nodes && f.nodes[0]);
+    return f.matching_strategy || f.matchingStrategy || tNode?.data?.matchingStrategy || 'flexible';
+  };
+
   // Resuelve el flow activo paralelizando las consultas de flujo.
-  // Order: asignación por conexión (si el flujo está activo) → flujo activo cuyo trigger coincida → flujo activo por defecto.
+  // Order: asignación por conexión (si el flujo está activo) → flujo activo cuyo trigger coincida → flujo "always" → flujo activo por defecto.
   const resolveFlow = async (incomingTextLower?: string): Promise<any> => {
     if (preloadedFlow) {
       return preloadedFlow;
@@ -590,7 +602,8 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
           ...(Array.isArray(f.triggers) ? f.triggers : []),
           ...(Array.isArray(tNode?.data?.keywords) ? tNode.data.keywords : []),
         ].filter(Boolean);
-        const strat = f.matching_strategy || f.matchingStrategy || tNode?.data?.matchingStrategy || 'flexible';
+        const strat = flowStrategy(f);
+        if (strat === 'always') return false; // los flujos "always" se evalúan después de los que tienen keywords
         return kws.some((kw) => {
           const kwLower = String(kw).toLowerCase().trim();
           if (!kwLower) return false;
@@ -601,6 +614,14 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
         console.log(`[Bot Engine] Matched active organization flow by trigger: ${matchingFlow.name}`);
         return matchingFlow;
       }
+    }
+
+    // Si ningún keyword coincidió, preferir un flujo en modo "always"
+    // (responde a cualquier mensaje) antes de caer al flujo por defecto.
+    const alwaysFlow = activeFlows.find((f: any) => flowStrategy(f) === 'always');
+    if (alwaysFlow) {
+      console.log(`[Bot Engine] No keyword matched. Using always-on flow: ${alwaysFlow.name}`);
+      return alwaysFlow;
     }
 
     const defaultFlow = activeFlows[0];
@@ -634,6 +655,7 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
     } else {
       console.log(`[Bot Engine] Active flow for processing: ${flow.name} (ID: ${flow.id})`);
     }
+    activeFlowId = flow?.id || null;
 
     // Configuración del trigger. Se calcula antes de revisar el estado del bot
     // porque también se usa para decidir si se puede reactivar tras un handoff.
@@ -668,7 +690,7 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
         : 0;
       const INACTIVITY_RESET_MS = 24 * 60 * 60 * 1000;
       const handoffWaitMs = Math.max(Number(waitTimeMin) || 30, 1) * 60 * 1000;
-      const isTriggerMessage = mergedTriggers.length === 0 || mergedTriggers.some((trigger) => {
+      const isTriggerMessage = strategy === 'always' || mergedTriggers.length === 0 || mergedTriggers.some((trigger) => {
         const triggerLower = trigger.toLowerCase().trim();
         if (!triggerLower) return false;
         return strategy === 'strict' ? textLower === triggerLower : textLower.includes(triggerLower);
@@ -939,7 +961,10 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
     // PRIORITY 2: Check if this is a trigger for starting the flow
     let matchedTrigger: string | null = null;
 
-    if (mergedTriggers.length > 0) {
+    if (strategy === 'always' || mergedTriggers.length === 0) {
+      // Catch-all / modo "always": cualquier mensaje activa el flujo
+      matchedTrigger = textBody;
+    } else {
       matchedTrigger = mergedTriggers.find((trigger: string) => {
         if (!trigger) return false;
         const triggerLower = trigger.toLowerCase().trim();
@@ -952,9 +977,6 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
           return textLower.includes(triggerLower);
         }
       }) || null;
-    } else {
-      // Catch-all
-      matchedTrigger = textBody;
     }
 
     if (matchedTrigger) {
@@ -1002,6 +1024,7 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
     if (!flow) {
       flow = await resolveFlow();
     }
+    activeFlowId = flow?.id || null;
 
     // Opción "Volver": re-ejecuta el nodo anterior del historial.
     if (buttonId === 'btn_back' && flow) {

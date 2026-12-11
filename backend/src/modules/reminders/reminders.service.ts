@@ -1251,6 +1251,7 @@ export class RemindersService {
                   contact_id: dbContact.id,
                   direction: 'outbound',
                   type: 'text',
+                  sender_type: 'system',
                   content: text,
                   status: 'sent',
                   whatsapp_message_id: wamid,

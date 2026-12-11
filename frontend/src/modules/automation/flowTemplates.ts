@@ -9,7 +9,7 @@ export interface FlowTemplate {
   triggers: string[];
   icon: any;
   accent: string;
-  matchingStrategy?: 'strict' | 'flexible';
+  matchingStrategy?: 'strict' | 'flexible' | 'always';
   reactivationTime?: number;
   nodes: any[];
   edges: any[];

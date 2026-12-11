@@ -270,7 +270,7 @@ const buildTemplatePreview = (template: any, variables: TemplateVariable[], valu
 };
 
 export const Conversations = () => {
-  const { addNotification, dismissHandoffAlert } = useNotifications();
+  const { addNotification, dismissHandoffAlert, markConversationAttended } = useNotifications();
   const { id } = useParams();
   const navigate = useNavigate();
   const [conversations, setConversations] = useState<any[]>([]);
@@ -801,8 +801,11 @@ export const Conversations = () => {
     if (selectedConversationId !== id) {
       setTagInput('');
       setShowMobileChat(true);
+      // El agente abrió la conversación: limpiar las alertas de atención
+      // (handoff, cambio de ruta, nuevo lead) de la campana y del escritorio.
+      markConversationAttended(id);
     }
-  }, [id, conversations, selectedConversationId]);
+  }, [id, conversations, selectedConversationId, markConversationAttended]);
 
   useEffect(() => {
     api.get('/multi-whatsapp/connections').then(res => {

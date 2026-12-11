@@ -704,6 +704,55 @@ router.post('/:id/reactivate-bot', async (req, res) => {
   }
 });
 
+// POST /api/conversations/:id/dismiss-alert — marca agent_alert como dismissed
+// para que las notificaciones de "cambio de ruta" se limpien en todos los agentes.
+router.post('/:id/dismiss-alert', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const orgId = (req as any).organizationId;
+    if (!orgId) return res.status(404).json({ error: 'Organization not found' });
+
+    const { data: conversation } = await supabase
+      .from('conversations')
+      .select('id, contact_id, contacts(custom_attributes)')
+      .eq('id', id)
+      .eq('organization_id', orgId)
+      .single();
+
+    if (!conversation?.contact_id) {
+      return res.status(404).json({ error: 'Conversación no encontrada' });
+    }
+
+    const currentAttributes = (conversation as any)?.contacts?.custom_attributes || {};
+    const agentAlert = currentAttributes.agent_alert;
+    if (agentAlert && !agentAlert.dismissed) {
+      const { error } = await supabase
+        .from('contacts')
+        .update({
+          custom_attributes: {
+            ...currentAttributes,
+            agent_alert: {
+              ...agentAlert,
+              dismissed: true,
+              dismissedAt: new Date().toISOString(),
+              dismissedBy: (req as any).user?.id || null
+            }
+          }
+        })
+        .eq('id', conversation.contact_id)
+        .eq('organization_id', orgId);
+
+      if (error) {
+        return res.status(500).json({ error: 'No se pudo descartar la alerta' });
+      }
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to dismiss alert' });
+  }
+});
+
 // POST /api/conversations/:id/send  — send a message to a contact via WhatsApp
 // Detecta automáticamente el proveedor: 'whatsapp_cloud' usa Cloud API, resto usa Baileys
 router.post('/:id/send', async (req, res) => {
@@ -943,6 +992,7 @@ router.post('/:id/send', async (req, res) => {
         contact_id: conversation.contact_id,
         direction: 'outbound',
         type: hasLocation ? 'location' : mediaUrl ? persistedMediaType : 'text',
+        sender_type: 'agent',
         whatsapp_message_id: msgId,
         content: hasLocation
           ? JSON.stringify(locationContent)
@@ -1149,6 +1199,7 @@ router.post('/start', async (req, res) => {
         contact_id: contact.id,
         direction: 'outbound',
         type: 'text',
+        sender_type: 'agent',
         whatsapp_message_id: wamid,
         content: messageContent,
         status: 'sent',

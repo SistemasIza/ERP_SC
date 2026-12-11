@@ -91,7 +91,7 @@ interface FlowBuilderContentProps {
     triggers: string[];
     category: string;
     status?: string;
-    matchingStrategy?: 'strict' | 'flexible';
+    matchingStrategy?: 'strict' | 'flexible' | 'always';
     reactivationTime?: number;
   };
   onBack?: () => void;
@@ -146,7 +146,7 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [showSimulator, setShowSimulator] = useState(false);
   const [activeTab, setActiveTab] = useState<'nodos' | 'propiedades'>('nodos');
-  const [matchingStrategy, setMatchingStrategy] = useState<'strict' | 'flexible'>(flowData.matchingStrategy || 'strict');
+  const [matchingStrategy, setMatchingStrategy] = useState<'strict' | 'flexible' | 'always'>(flowData.matchingStrategy || 'strict');
   const [flowName, setFlowName] = useState(flowData.name || '');
   const [isEditingName, setIsEditingName] = useState(false);
   const [tempName, setTempName] = useState(flowData.name || '');
@@ -949,6 +949,12 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                           label: 'Modo Inteligente',
                           sub: 'El bot detecta palabras clave dentro de oraciones largas. Más sensible y proactivo.',
                           color: 'amber'
+                        },
+                        {
+                          id: 'always',
+                          label: 'Siempre activo',
+                          sub: 'El bot responde a cualquier mensaje que reciba, sin importar el texto. Ideal para menús de bienvenida y atención general.',
+                          color: 'emerald'
                         }
                       ].map(opt => (
                         <button key={opt.id} onClick={() => setMatchingStrategy(opt.id as any)} className={`p-5 rounded-xl border-2 text-left transition-all ${matchingStrategy === opt.id ? `border-${opt.color}-500 bg-${opt.color}-50 dark:bg-${opt.color}-900/10` : 'border-slate-100 dark:border-slate-800 hover:border-slate-200'}`}>

@@ -2,11 +2,21 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { PageHeader } from '../../../components/layout/PageHeader';
 import { PageBody } from '../../../components/layout/PageBody';
-import { Settings as SettingsIcon, Save, CheckCircle, User, Lock, Bell, Globe } from 'lucide-react';
+import { Settings as SettingsIcon, Save, CheckCircle, User, Lock, Bell, Globe, Volume2, MonitorSmartphone } from 'lucide-react';
 import { Dropdown } from '../../../components/ui/Dropdown';
+import { useNotifications } from '../../../contexts/NotificationContext';
 
 export const Settings = () => {
   const { user } = useAuth();
+  const {
+    soundEnabled,
+    desktopEnabled,
+    desktopPermission,
+    setSoundEnabled,
+    setDesktopEnabled,
+    enableDesktopNotifications,
+  } = useNotifications();
+  const [desktopPermissionBusy, setDesktopPermissionBusy] = useState(false);
   
   const [profile, setProfile] = useState({
     fullName: '',
@@ -246,6 +256,75 @@ export const Settings = () => {
                       <div className="dot absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform peer-checked:translate-x-4"></div>
                   </div>
                 </label>
+
+                <div className="border-t border-slate-100 dark:border-slate-800 pt-4 mt-2 space-y-4">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Alertas para agentes</p>
+
+                  <label className="flex items-center justify-between cursor-pointer group">
+                    <span className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300">
+                      <Volume2 size={16} className="text-slate-400" />
+                      Sonido de alerta
+                    </span>
+                    <div className="relative">
+                      <input
+                        type="checkbox"
+                        className="peer sr-only"
+                        checked={soundEnabled}
+                        onChange={(e) => setSoundEnabled(e.target.checked)}
+                      />
+                      <div className="block bg-slate-200 dark:bg-slate-700 w-10 h-6 rounded-full transition-colors peer-checked:bg-accent-500"></div>
+                      <div className="dot absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform peer-checked:translate-x-4"></div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-center justify-between cursor-pointer group">
+                    <span className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300">
+                      <MonitorSmartphone size={16} className="text-slate-400" />
+                      Notificación de escritorio
+                    </span>
+                    <div className="relative">
+                      <input
+                        type="checkbox"
+                        className="peer sr-only"
+                        checked={desktopEnabled}
+                        disabled={desktopPermission !== 'granted' && desktopPermission !== 'unsupported'}
+                        onChange={(e) => setDesktopEnabled(e.target.checked)}
+                      />
+                      <div className="block bg-slate-200 dark:bg-slate-700 w-10 h-6 rounded-full transition-colors peer-checked:bg-accent-500 peer-disabled:opacity-50"></div>
+                      <div className="dot absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform peer-checked:translate-x-4"></div>
+                    </div>
+                  </label>
+
+                  {desktopPermission === 'default' && (
+                    <button
+                      type="button"
+                      disabled={desktopPermissionBusy}
+                      onClick={async () => {
+                        setDesktopPermissionBusy(true);
+                        try {
+                          await enableDesktopNotifications();
+                        } finally {
+                          setDesktopPermissionBusy(false);
+                        }
+                      }}
+                      className="w-full py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl font-bold text-xs uppercase tracking-widest hover:opacity-90 transition-opacity disabled:opacity-50"
+                    >
+                      {desktopPermissionBusy ? 'Solicitando permiso...' : 'Permitir notificaciones del navegador'}
+                    </button>
+                  )}
+
+                  {desktopPermission === 'granted' && (
+                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                      Notificaciones del navegador activadas.
+                    </p>
+                  )}
+
+                  {desktopPermission === 'denied' && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                      Las notificaciones están bloqueadas. Habilítalas desde el candado del navegador para esta página.
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
 

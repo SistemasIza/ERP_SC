@@ -24,9 +24,17 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { Bell, AlertTriangle, CheckCircle, Info } from 'lucide-react';
-import { getConversations, getLeads } from '../services/api';
+import api, { getConversations, getLeads } from '../services/api';
 import { useNotifications as useReapopNotifications } from 'reapop';
 import { useAuth } from './AuthContext';
+import {
+  playAlertSound,
+  showDesktopNotification,
+  closeDesktopNotification,
+  getDesktopPermission,
+  requestDesktopPermission,
+  DesktopPermission,
+} from '../utils/alerts';
 
 // =============================================================================
 // TIPOS E INTERFACES
@@ -46,6 +54,8 @@ export interface Notification {
     label: string;
     onClick: () => void;
   };
+  urgent?: boolean; // Si es true, dispara sonido y notificación de escritorio
+  conversationId?: string; // Conversación asociada (permite cerrar la alerta al atenderla)
 }
 
 /**
@@ -59,7 +69,14 @@ interface NotificationContextType {
   removeNotification: (id: string) => void; // Eliminar una notificación
   clearNotifications: () => void; // Limpiar todas
   dismissHandoffAlert: (conversationId: string) => void; // Eliminar alerta de asistente humano por conversación
+  markConversationAttended: (conversationId: string) => void; // Marcar conversación como atendida y limpiar alertas
   unreadCount: number; // Contador de no leídas
+  soundEnabled: boolean; // Sonido de alerta para el agente
+  desktopEnabled: boolean; // Notificación de escritorio para el agente
+  desktopPermission: DesktopPermission; // Estado del permiso del navegador
+  setSoundEnabled: (enabled: boolean) => void;
+  setDesktopEnabled: (enabled: boolean) => void;
+  enableDesktopNotifications: () => Promise<DesktopPermission>;
 }
 
 // =============================================================================
@@ -97,7 +114,36 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
   // Rastrea qué alertas de asistente humano se han disparado por conversación
   // (conversationId -> id de la notificación) para poder eliminarlas al resolverse.
   const handoffAlertIds = useRef<Map<string, string>>(new Map());
+  // Alertas de "cambio de ruta" (agentAlert): alertId -> { conversationId, notificationId }
+  const agentAlertNotifs = useRef<Map<string, { convId: string; notifId: string }>>(new Map());
+  // Notificaciones de nuevo mensaje de lead: conversationId -> notificationId
+  const leadAlertIds = useRef<Map<string, string>>(new Map());
   const seenAgentAlertIds = useRef<Set<string>>(new Set());
+  // Evita mostrar repetidamente el aviso para activar notificaciones de escritorio
+  const desktopPermissionPromptShown = useRef(false);
+
+  const [soundEnabled, setSoundEnabledState] = useState(() => localStorage.getItem('agent-alert-sound') !== 'false');
+  const [desktopEnabled, setDesktopEnabledState] = useState(() => localStorage.getItem('agent-alert-desktop') !== 'false');
+  const [desktopPermission, setDesktopPermission] = useState<DesktopPermission>(() => getDesktopPermission());
+
+  const setSoundEnabled = (enabled: boolean) => {
+    setSoundEnabledState(enabled);
+    localStorage.setItem('agent-alert-sound', String(enabled));
+  };
+
+  const setDesktopEnabled = (enabled: boolean) => {
+    setDesktopEnabledState(enabled);
+    localStorage.setItem('agent-alert-desktop', String(enabled));
+  };
+
+  const enableDesktopNotifications = async (): Promise<DesktopPermission> => {
+    const permission = await requestDesktopPermission();
+    setDesktopPermission(permission);
+    if (permission === 'granted') {
+      setDesktopEnabled(true);
+    }
+    return permission;
+  };
 
   /**
    * Añade una nueva notificación al sistema
@@ -113,7 +159,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
     };
 
     setNotifications(prev => [newNotification, ...prev]);
-    
+
     // Disparar toast global usando Reapop
     notify({
       title: notification.title,
@@ -129,6 +175,53 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
         }
       ] : []
     });
+
+    // ── Alertas urgentes: sonido + notificación de escritorio ──────────────
+    // Se usan para que el agente humano atienda (handoff, cambio de ruta, leads).
+    if (notification.urgent) {
+      // Se lee localStorage (y no el estado) porque addNotification puede quedar
+      // capturado en closures antiguas del intervalo de polling.
+      const soundOn = localStorage.getItem('agent-alert-sound') !== 'false';
+      const desktopOn = localStorage.getItem('agent-alert-desktop') !== 'false';
+
+      if (soundOn) {
+        playAlertSound();
+      }
+
+      const permission = getDesktopPermission();
+      setDesktopPermission(permission);
+
+      if (desktopOn && permission === 'granted') {
+        showDesktopNotification(
+          notification.title,
+          notification.message,
+          () => {
+            window.focus();
+            notification.action?.onClick();
+          },
+          notification.conversationId ? `attention-${notification.conversationId}` : undefined
+        );
+      } else if (
+        desktopOn &&
+        permission === 'default' &&
+        !desktopPermissionPromptShown.current
+      ) {
+        // El permiso solo puede pedirse tras un gesto del usuario: mostramos un
+        // aviso único con botón para activarlo desde la campana de notificaciones.
+        desktopPermissionPromptShown.current = true;
+        addNotification({
+          type: 'info',
+          title: 'Activa las notificaciones de escritorio',
+          message: 'Para recibir alertas del sistema aunque estés en otra pestaña, activa las notificaciones del navegador.',
+          action: {
+            label: 'Activar',
+            onClick: () => {
+              void enableDesktopNotifications();
+            }
+          }
+        });
+      }
+    }
 
     return newNotification;
   };
@@ -166,15 +259,64 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
   };
 
   /**
+   * Etiqueta de la notificación de escritorio asociada a una conversación.
+   */
+  const attentionDesktopTag = (conversationId: string) => `attention-${conversationId}`;
+
+  /**
+   * Indica si la conversación tiene alguna alerta de atención activa
+   * (handoff, cambio de ruta o nuevo mensaje de lead).
+   */
+  const hasAttentionFor = (conversationId: string): boolean =>
+    handoffAlertIds.current.has(conversationId) ||
+    leadAlertIds.current.has(conversationId) ||
+    [...agentAlertNotifs.current.values()].some((a) => a.convId === conversationId);
+
+  /**
+   * Elimina todas las notificaciones de atención de una conversación
+   * (campana + notificación de escritorio) cuando ya no quedan pendientes.
+   */
+  const releaseAttention = (conversationId: string) => {
+    const handoffId = handoffAlertIds.current.get(conversationId);
+    if (handoffId) {
+      removeNotification(handoffId);
+      handoffAlertIds.current.delete(conversationId);
+    }
+
+    const leadId = leadAlertIds.current.get(conversationId);
+    if (leadId) {
+      removeNotification(leadId);
+      leadAlertIds.current.delete(conversationId);
+    }
+
+    for (const [alertId, info] of [...agentAlertNotifs.current.entries()]) {
+      if (info.convId === conversationId) {
+        removeNotification(info.notifId);
+        agentAlertNotifs.current.delete(alertId);
+      }
+    }
+
+    if (!hasAttentionFor(conversationId)) {
+      closeDesktopNotification(attentionDesktopTag(conversationId));
+    }
+  };
+
+  /**
    * Elimina la alerta de "asistente humano" de una conversación concreta.
    * Se usa cuando la conversación se atiende, reactiva el bot o se elimina.
    */
   const dismissHandoffAlert = (conversationId: string) => {
-    const notificationId = handoffAlertIds.current.get(conversationId);
-    if (notificationId) {
-      removeNotification(notificationId);
-      handoffAlertIds.current.delete(conversationId);
-    }
+    releaseAttention(conversationId);
+  };
+
+  /**
+   * Marca una conversación como atendida: limpia las alertas locales y
+   * notifica al backend para que el resto de agentes también limpien
+   * la alerta de cambio de ruta (agent_alert.dismissed).
+   */
+  const markConversationAttended = (conversationId: string) => {
+    releaseAttention(conversationId);
+    void api.post(`/conversations/${conversationId}/dismiss-alert`).catch(() => { });
   };
 
   /**
@@ -217,7 +359,9 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
      * - Crea notificaciones para nuevos mensajes
      */
     const checkNewMessages = async () => {
-      if (stopped || checking || !user || document.hidden) return;
+      // Nota: el polling continúa aunque la pestaña esté oculta para que las
+      // alertas urgentes (sonido + notificación de escritorio) lleguen al agente.
+      if (stopped || checking || !user) return;
       checking = true;
       try {
         const [responseLeads, convs] = await Promise.all([
@@ -243,10 +387,12 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
                 : phoneNumber;
 
               // Crear notificación
-              addNotification({
+              const leadAlert = addNotification({
                 type: 'info',
                 title: 'Interacción de Cliente Potencial',
                 message: `${contactInfo} ha enviado un nuevo mensaje.`,
+                urgent: true,
+                conversationId: latestConv._id,
                 action: {
                   label: 'Ver Chat',
                   onClick: () => {
@@ -254,6 +400,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
                   }
                 }
               });
+              leadAlertIds.current.set(latestConv._id, leadAlert.id);
             }
           }
 
@@ -279,6 +426,8 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
             type: 'warning',
             title: 'Solicitud de asistente humano',
             message: `${contactInfo} pide hablar con un agente.`,
+            urgent: true,
+            conversationId: hc._id,
             action: {
               label: 'Atender',
               onClick: () => {
@@ -294,13 +443,22 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
           const alertData = conv.agentAlert;
           if (alertData && !alertData.dismissed && alertData.id && !seenAgentAlertIds.current.has(alertData.id)) {
             seenAgentAlertIds.current.add(alertData.id);
+            // Si ya había una alerta de ruta para esta conversación, la reemplazamos
+            for (const [oldAlertId, oldInfo] of [...agentAlertNotifs.current.entries()]) {
+              if (oldInfo.convId === conv._id) {
+                removeNotification(oldInfo.notifId);
+                agentAlertNotifs.current.delete(oldAlertId);
+              }
+            }
             const phoneNumber = conv.contactId?.phoneNumber;
             const hasName = conv.contactId?.name && conv.contactId.name !== 'Sin nombre';
             const contactInfo = hasName ? conv.contactId.name : (phoneNumber || 'Un cliente');
-            addNotification({
+            const routeAlert = addNotification({
               type: 'info',
               title: `Ruta: ${alertData.routeName || 'Cambio de ruta'}`,
               message: `${contactInfo} — ${alertData.message || 'Ingresó a una ruta con notificación.'}`,
+              urgent: true,
+              conversationId: conv._id,
               action: {
                 label: 'Ver chat',
                 onClick: () => {
@@ -308,16 +466,46 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
                 }
               }
             });
+            agentAlertNotifs.current.set(alertData.id, { convId: conv._id, notifId: routeAlert.id });
           }
         }
 
-        // ── Limpieza: si la conversación dejó de estar en handoff (se atendió,
-        // se reactivó el bot o se eliminó), la alerta desaparece automáticamente.
-        for (const [convId, notificationId] of handoffAlertIds.current.entries()) {
+        // ── Limpieza automática de alertas ya atendidas ─────────────────────────
+        // Handoff: la conversación salió de handoff (se atendió, se reactivó el
+        // bot, expiró la espera o se eliminó la conversación).
+        for (const [convId, notificationId] of [...handoffAlertIds.current.entries()]) {
           const conv = convList.find((c: any) => c._id === convId);
-          if (conv && conv.botState !== 'handoff') {
+          if (!conv || conv.botState !== 'handoff') {
             removeNotification(notificationId);
             handoffAlertIds.current.delete(convId);
+            if (!hasAttentionFor(convId)) {
+              closeDesktopNotification(attentionDesktopTag(convId));
+            }
+          }
+        }
+
+        // Cambio de ruta: otro agente atendió la conversación (dismissed), la
+        // alerta fue reemplazada por una nueva o la conversación ya no existe.
+        for (const [alertId, info] of [...agentAlertNotifs.current.entries()]) {
+          const conv = convList.find((c: any) => c._id === info.convId);
+          const alert = conv?.agentAlert;
+          if (!conv || alert?.id !== alertId || alert?.dismissed) {
+            removeNotification(info.notifId);
+            agentAlertNotifs.current.delete(alertId);
+            if (!hasAttentionFor(info.convId)) {
+              closeDesktopNotification(attentionDesktopTag(info.convId));
+            }
+          }
+        }
+
+        // Lead: la conversación salió del listado (eliminada).
+        for (const [convId, notificationId] of [...leadAlertIds.current.entries()]) {
+          if (!convList.some((c: any) => c._id === convId)) {
+            removeNotification(notificationId);
+            leadAlertIds.current.delete(convId);
+            if (!hasAttentionFor(convId)) {
+              closeDesktopNotification(attentionDesktopTag(convId));
+            }
           }
         }
       } catch (error: any) {
@@ -337,16 +525,12 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
       }
     };
 
-    if (!document.hidden) interval = startPolling();
+    interval = startPolling();
     checkNewMessages();
 
     const onVisibility = () => {
-      if (document.hidden) {
-        if (interval) clearInterval(interval);
-        interval = undefined;
-      } else if (!stopped && !interval) {
+      if (!document.hidden) {
         checkNewMessages();
-        interval = startPolling();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -368,7 +552,14 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
       removeNotification,
       clearNotifications,
       dismissHandoffAlert,
-      unreadCount
+      markConversationAttended,
+      unreadCount,
+      soundEnabled,
+      desktopEnabled,
+      desktopPermission,
+      setSoundEnabled,
+      setDesktopEnabled,
+      enableDesktopNotifications
     }}>
       {children}
     </NotificationContext.Provider>
