@@ -287,7 +287,7 @@ const TemplateDetailModal = ({
       title={template?.name || 'Plantilla'}
       subtitle={template ? `${CATEGORY_CONFIG[template.category]?.label || template.category} · ${LANGUAGE_LABELS[template.language] || template.language}` : undefined}
       icon={<FileText className="h-5 w-5 text-accent-500" />}
-      size="full"
+      size="wide"
       decorated={false}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -443,7 +443,7 @@ const CreateTemplateModal = ({
       title="Nueva plantilla"
       subtitle="Define el contenido y revisa la vista previa antes de enviarlo a Meta."
       icon={<Cloud className="h-5 w-5 text-accent-500" />}
-      size="full"
+      size="wide"
       decorated={false}
       footer={
         <div className="flex items-center justify-between gap-3">
@@ -610,7 +610,7 @@ const ImportTemplatesModal = ({
       title="Importar plantillas"
       subtitle="Carga un archivo JSON o CSV y confirma el envío a Meta."
       icon={<Upload className="h-5 w-5 text-accent-500" />}
-      size="full"
+      size="wide"
       decorated={false}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">

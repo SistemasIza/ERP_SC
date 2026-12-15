@@ -236,6 +236,7 @@ router.get('/', async (req, res) => {
         botState: conv.contacts?.bot_state || 'main_menu',
         flowStatus: conv.contacts?.custom_attributes?.bot_status || null,
         agentAlert: conv.contacts?.custom_attributes?.agent_alert || null,
+        handoffDismissed: !!conv.contacts?.custom_attributes?.handoff_alert?.dismissed,
         assignedTo: conv.assigned_to,
         assignedAgent: conv.assigned_agent || null,
         createdAt: conv.created_at
@@ -715,7 +716,7 @@ router.post('/:id/dismiss-alert', async (req, res) => {
 
     const { data: conversation } = await supabase
       .from('conversations')
-      .select('id, contact_id, contacts(custom_attributes)')
+      .select('id, contact_id, contacts(custom_attributes, bot_state)')
       .eq('id', id)
       .eq('organization_id', orgId)
       .single();
@@ -726,20 +727,44 @@ router.post('/:id/dismiss-alert', async (req, res) => {
 
     const currentAttributes = (conversation as any)?.contacts?.custom_attributes || {};
     const agentAlert = currentAttributes.agent_alert;
+    const handoffAlert = currentAttributes.handoff_alert;
+    // Handoffs antiguos no tienen handoff_alert: se consideran activos si el
+    // contacto sigue en bot_state='handoff'.
+    const isHandoffPending = (conversation as any)?.contacts?.bot_state === 'handoff';
+    const dismissedAt = new Date().toISOString();
+    const dismissedBy = (req as any).user?.id || null;
+
+    const nextAttributes = { ...currentAttributes };
+    let changed = false;
+
     if (agentAlert && !agentAlert.dismissed) {
+      nextAttributes.agent_alert = {
+        ...agentAlert,
+        dismissed: true,
+        dismissedAt,
+        dismissedBy
+      };
+      changed = true;
+    }
+
+    // Alerta de "solicitud de asistente humano": se descarta para que no se
+    // vuelva a notificar mientras el contacto siga en bot_state='handoff'.
+    // Cuando el bot vuelva a entrar en handoff, flow-core crea un handoff_alert
+    // nuevo y la alerta se reactiva.
+    if ((handoffAlert && !handoffAlert.dismissed) || (!handoffAlert && isHandoffPending)) {
+      nextAttributes.handoff_alert = {
+        ...(handoffAlert || {}),
+        dismissed: true,
+        dismissedAt,
+        dismissedBy
+      };
+      changed = true;
+    }
+
+    if (changed) {
       const { error } = await supabase
         .from('contacts')
-        .update({
-          custom_attributes: {
-            ...currentAttributes,
-            agent_alert: {
-              ...agentAlert,
-              dismissed: true,
-              dismissedAt: new Date().toISOString(),
-              dismissedBy: (req as any).user?.id || null
-            }
-          }
-        })
+        .update({ custom_attributes: nextAttributes })
         .eq('id', conversation.contact_id)
         .eq('organization_id', orgId);
 

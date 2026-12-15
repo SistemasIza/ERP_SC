@@ -10,7 +10,7 @@ interface ModalProps {
   icon?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'wide' | 'full';
   className?: string;
   decorated?: boolean;
 }
@@ -20,7 +20,8 @@ const sizeClasses = {
   md: 'max-w-md',
   lg: 'max-w-lg',
   xl: 'max-w-xl',
-  full: 'max-w-6xl',
+  wide: 'max-w-4xl',
+  full: 'max-w-5xl',
 };
 
 export const PopupHeaderAccent = () => (

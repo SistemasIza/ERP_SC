@@ -416,7 +416,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
         // por conversación) para que un agente atienda el chat.
         const convList = Array.isArray(convs) ? convs : [];
         const handoffConvs = convList.filter(
-          (c: any) => c.botState === 'handoff' && c._id && !handoffAlertIds.current.has(c._id)
+          (c: any) => c.botState === 'handoff' && !c.handoffDismissed && c._id && !handoffAlertIds.current.has(c._id)
         );
         for (const hc of handoffConvs) {
           const phoneNumber = hc.contactId?.phoneNumber;
@@ -475,7 +475,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
         // bot, expiró la espera o se eliminó la conversación).
         for (const [convId, notificationId] of [...handoffAlertIds.current.entries()]) {
           const conv = convList.find((c: any) => c._id === convId);
-          if (!conv || conv.botState !== 'handoff') {
+          if (!conv || conv.botState !== 'handoff' || conv.handoffDismissed) {
             removeNotification(notificationId);
             handoffAlertIds.current.delete(convId);
             if (!hasAttentionFor(convId)) {
@@ -677,8 +677,8 @@ export const NotificationBell: React.FC = () => {
                         })}
                       </p>
                       
-                      {/* Botón de acción si existe */}
-                      {notification.action && (
+                      {/* Botón de acción solo mientras la alerta esté sin leer */}
+                      {notification.action && !notification.read && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();

@@ -314,7 +314,22 @@ export class RemindersService {
       .order('created_at', { ascending: false });
 
     if (error) throw error;
-    return (data || []) as ReminderRow[];
+    const rows = (data || []) as ReminderRow[];
+
+    // Los contadores `sent`/`failed` de la tabla reminders solo reflejan el
+    // resultado del envio; los fallos de entrega que reporta Meta por webhook
+    // actualizan reminder_contacts.status sin tocar esos contadores. Recalculamos
+    // desde los contactos para que la lista muestre el mismo detalle que el popup.
+    await Promise.all(rows.map(async (r) => {
+      const [sent, failed] = await Promise.all([
+        countContacts(r.id, 'sent'),
+        countContacts(r.id, 'failed'),
+      ]);
+      r.sent = sent;
+      r.failed = failed;
+    }));
+
+    return rows;
   }
 
   async getReminder(reminderId: string, organizationId: string) {

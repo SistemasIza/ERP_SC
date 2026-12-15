@@ -470,7 +470,13 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
         if (node.data?.pauseBot) {
           await supabase
             .from('contacts')
-            .update({ bot_state: 'handoff' })
+            .update({
+              bot_state: 'handoff',
+              custom_attributes: {
+                ...((contactData as any)?.custom_attributes || {}),
+                handoff_alert: { at: new Date().toISOString() }
+              }
+            })
             .eq('id', organizationConfig.contactId)
             .eq('organization_id', organizationConfig.organizationId);
           flowOutcome = 'handoff';
@@ -487,7 +493,13 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
         }
         await supabase
           .from('contacts')
-          .update({ bot_state: 'handoff' })
+          .update({
+            bot_state: 'handoff',
+            custom_attributes: {
+              ...((contactData as any)?.custom_attributes || {}),
+              handoff_alert: { at: new Date().toISOString() }
+            }
+          })
           .eq('id', organizationConfig.contactId)
           .eq('organization_id', organizationConfig.organizationId);
         flowOutcome = 'handoff';

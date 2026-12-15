@@ -630,7 +630,8 @@ export const Reminders = () => {
           <div className="w-40">
             <div className="flex justify-between text-[10px] font-bold mb-1">
               <span className="text-slate-500 dark:text-slate-400">
-                {row.sent + row.failed}/{row.total}
+                {row.sent}/{row.total} enviados
+                {row.failed > 0 && <span className="text-red-500 font-bold"> · {row.failed} fallidos</span>}
               </span>
               <span className={`${isSending ? 'text-accent-400' : allFailed ? 'text-red-400' : 'text-emerald-500'} transition-colors duration-300`}>
                 {pct}%
@@ -648,10 +649,20 @@ export const Reminders = () => {
                 style={{ width: `${pct}%` }}
               />
             </div>
-            <div className="flex items-center gap-2 mt-0.5 text-[9px]">
-              {row.sent > 0 && <span className="text-emerald-500 font-bold">{row.sent} entregados</span>}
-              {row.failed > 0 && <span className="text-red-400 font-bold">{row.failed} fallaron</span>}
-            </div>
+            {(row.sent > 0 || row.failed > 0) && (
+              <div className="flex items-center gap-1.5 mt-1.5">
+                {row.sent > 0 && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
+                    <CheckCircle2 className="w-3 h-3" />{row.sent} enviados
+                  </span>
+                )}
+                {row.failed > 0 && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-red-500/15 text-red-600 dark:text-red-400 text-[10px] font-bold border border-red-500/25">
+                    <XCircle className="w-3 h-3" />{row.failed} fallidos
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         );
       },
@@ -848,12 +859,18 @@ export const Reminders = () => {
                     reminder.total > 0
                       ? Math.min(100, Math.round(((reminder.sent + reminder.failed) / reminder.total) * 100))
                       : 0;
+                  const sentPct = reminder.total > 0 ? (reminder.sent / reminder.total) * 100 : 0;
+                  const failedPct = reminder.total > 0 ? (reminder.failed / reminder.total) * 100 : 0;
+                  const pendingPct = Math.max(0, 100 - sentPct - failedPct);
                   const ScheduleIcon = scheduleTypeMeta[reminder.schedule_type]?.icon || Bell;
                   return (
                     <div
                       key={reminder.id}
                       onClick={() => openDetail(reminder)}
-                      className="group bg-white dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 rounded-2xl p-4 hover:border-accent-500/40 hover:shadow-lg hover:shadow-accent-500/5 transition-all cursor-pointer"
+                      className={`group bg-white dark:bg-slate-800/60 border rounded-2xl p-4 hover:shadow-lg transition-all cursor-pointer ${reminder.failed > 0
+                        ? 'border-red-300/70 dark:border-red-500/30 hover:border-red-400/60 hover:shadow-red-500/10'
+                        : 'border-slate-200/80 dark:border-slate-700/60 hover:border-accent-500/40 hover:shadow-accent-500/5'
+                        }`}
                     >
                       {/* Header */}
                       <div className="flex items-start justify-between mb-3">
@@ -885,27 +902,39 @@ export const Reminders = () => {
                       <div className="mb-3">
                         <div className="flex justify-between text-[10px] font-bold mb-1">
                           <span className="text-slate-500">
-                            {reminder.sent + reminder.failed}/{reminder.total} envíos
+                            {reminder.sent}/{reminder.total} enviados
+                            {reminder.failed > 0 && <span className="text-red-500 font-bold"> · {reminder.failed} fallidos</span>}
                           </span>
                           <span className={reminder.status === 'sending' ? 'text-blue-500' : reminder.failed > 0 && reminder.sent === 0 ? 'text-red-500' : pct === 100 ? 'text-emerald-500' : 'text-accent-500'}>{pct}%</span>
                         </div>
-                        <div className={`h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden ${reminder.status === 'sending' ? 'progress-bar-glow' : ''}`}>
-                          <div
-                            className={`h-full rounded-full transition-all ${reminder.status === 'sending'
-                                ? 'progress-bar-active'
-                                : reminder.failed > 0 && reminder.sent === 0
-                                  ? 'bg-red-500'
-                                  : pct === 100
-                                    ? 'bg-emerald-500'
-                                    : 'bg-gradient-to-r from-accent-500 to-accent-600'
-                              }`}
-                            style={{ width: `${pct}%` }}
-                          />
+                        <div className={`h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex ${reminder.status === 'sending' ? 'progress-bar-glow' : ''}`}>
+                          {sentPct > 0 && (
+                            <div className="h-full bg-emerald-500 transition-all duration-700 ease-out" style={{ width: `${sentPct}%` }} />
+                          )}
+                          {failedPct > 0 && (
+                            <div className="h-full bg-red-500 transition-all duration-700 ease-out" style={{ width: `${failedPct}%` }} />
+                          )}
+                          {pendingPct > 0 && (
+                            <div
+                              className={`h-full transition-all duration-700 ease-out ${reminder.status === 'sending' ? 'bg-blue-400/60 animate-pulse' : 'bg-slate-300 dark:bg-slate-600'}`}
+                              style={{ width: `${pendingPct}%` }}
+                            />
+                          )}
                         </div>
-                        <div className="flex items-center gap-2 mt-1 text-[9px]">
-                          {reminder.sent > 0 && <span className="text-emerald-500 font-bold">{reminder.sent} entregados</span>}
-                          {reminder.failed > 0 && <span className="text-red-400 font-bold">{reminder.failed} fallaron</span>}
-                        </div>
+                        {(reminder.sent > 0 || reminder.failed > 0) && (
+                          <div className="flex items-center gap-1.5 mt-1.5">
+                            {reminder.sent > 0 && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
+                                <CheckCircle2 className="w-3 h-3" />{reminder.sent} enviados
+                              </span>
+                            )}
+                            {reminder.failed > 0 && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-red-500/15 text-red-600 dark:text-red-400 text-[10px] font-bold border border-red-500/25">
+                                <XCircle className="w-3 h-3" />{reminder.failed} fallidos
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Actions row */}
@@ -1021,8 +1050,11 @@ export const Reminders = () => {
                         </p>
                       </div>
                     ) : (
-                      <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
-                        {stats.sent} entregados de {stats.total} contactos · {detailProgress}% procesado
+                      <p className="text-xs mt-0.5">
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold">{stats.sent} entregados</span>
+                        {stats.failed > 0 && <> · <span className="text-red-500 font-bold">{stats.failed} fallidos</span></>}
+                        {stats.pending > 0 && <> · <span className="text-amber-500 font-bold">{stats.pending} pendientes</span></>}
+                        <span className="text-slate-400 dark:text-slate-500"> · {stats.total} contactos · {detailProgress}% procesado</span>
                       </p>
                     )}
                   </div>

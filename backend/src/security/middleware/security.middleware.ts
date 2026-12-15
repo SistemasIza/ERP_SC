@@ -8,11 +8,16 @@ import { RateLimiterService } from '../rate-limiter.service';
 
 const rateLimiter = new RateLimiterService();
 
+// Permite desactivar todos los rate limits sin desplegar código nuevo:
+// DISABLE_RATE_LIMIT=true en el .env del servidor.
+const rateLimitsDisabled = process.env.DISABLE_RATE_LIMIT === 'true';
+
 /**
  * Rate limiting middleware
  */
 export const rateLimit = (windowMs: number = 60000, maxRequests: number = 100) => {
   return (req: Request, res: Response, next: NextFunction) => {
+    if (rateLimitsDisabled) return next();
     const identifier = req.ip || req.socket.remoteAddress || 'unknown';
     const result = rateLimiter.checkLimit(identifier, {
       windowMs,
