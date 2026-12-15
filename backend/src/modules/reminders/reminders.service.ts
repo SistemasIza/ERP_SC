@@ -315,19 +315,47 @@ export class RemindersService {
 
     if (error) throw error;
     const rows = (data || []) as ReminderRow[];
+    if (rows.length === 0) return rows;
 
     // Los contadores `sent`/`failed` de la tabla reminders solo reflejan el
     // resultado del envio; los fallos de entrega que reporta Meta por webhook
     // actualizan reminder_contacts.status sin tocar esos contadores. Recalculamos
     // desde los contactos para que la lista muestre el mismo detalle que el popup.
-    await Promise.all(rows.map(async (r) => {
-      const [sent, failed] = await Promise.all([
-        countContacts(r.id, 'sent'),
-        countContacts(r.id, 'failed'),
-      ]);
-      r.sent = sent;
-      r.failed = failed;
-    }));
+    // Una sola pasada paginada en vez de 2 counts por recordatorio (la tabla puede
+    // ser grande y cada count serializado hacia que /api/reminders diera timeout).
+    const ids = rows.map((r) => r.id);
+    const counts = new Map<string, { sent: number; failed: number }>();
+    const PAGE = 1000;
+    let offset = 0;
+    let keepFetching = true;
+    while (keepFetching) {
+      const { data: contacts, error: contactsError } = await supabase
+        .from('reminder_contacts')
+        .select('reminder_id, status')
+        .in('reminder_id', ids)
+        .range(offset, offset + PAGE - 1);
+
+      if (contactsError) {
+        console.error('[Reminders] Error counting contacts:', contactsError);
+        break;
+      }
+      (contacts || []).forEach((c: any) => {
+        const entry = counts.get(c.reminder_id) || { sent: 0, failed: 0 };
+        if (c.status === 'sent') entry.sent++;
+        else if (c.status === 'failed') entry.failed++;
+        counts.set(c.reminder_id, entry);
+      });
+      if (!contacts || contacts.length < PAGE) keepFetching = false;
+      else offset += PAGE;
+    }
+
+    rows.forEach((r) => {
+      const c = counts.get(r.id);
+      if (c) {
+        r.sent = c.sent;
+        r.failed = c.failed;
+      }
+    });
 
     return rows;
   }
