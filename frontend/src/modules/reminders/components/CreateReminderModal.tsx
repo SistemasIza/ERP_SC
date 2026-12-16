@@ -464,13 +464,13 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
       open={open}
       onClose={onClose}
       size="full"
-      className="!max-h-[calc(100dvh-2rem)]"
+      className="!max-h-[calc(100dvh-2.5rem)] sm:!max-h-[calc(100dvh-2rem)]"
       title="Nuevo Recordatorio"
       subtitle="Carga contactos, personaliza el mensaje y prográma el envío automático"
       icon={<Clock className="w-5 h-5 text-accent-500" />}
     >
       {/* Stepper compacto */}
-      <div className="relative mb-6">
+      <div className="relative mb-4 sm:mb-6">
         {/* Línea de progreso de fondo */}
         <div className="absolute top-4 left-0 right-0 h-px bg-slate-200 dark:bg-slate-700" />
         {/* Línea de progreso activa con gradiente */}
@@ -485,15 +485,15 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
             const done = idx < step;
             return (
               <div key={s.label} className="flex flex-col items-center gap-1.5">
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black shrink-0 transition-all duration-300 ${
+                <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-black shrink-0 transition-all duration-300 ${
                   done ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30' :
                   active ? 'bg-accent-500 text-black shadow-lg shadow-accent-500/30 ring-4 ring-accent-500/10' :
                   'bg-white dark:bg-slate-800 text-slate-400 border-2 border-slate-200 dark:border-slate-700'
                 }`}>
-                  {done ? <Check className="w-4 h-4" /> : idx}
+                  {done ? <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : idx}
                 </div>
-                <div className="text-center">
-                  <p className={`text-[10px] font-bold leading-none ${active ? 'text-slate-900 dark:text-white' : done ? 'text-emerald-500' : 'text-slate-400'}`}>{s.label}</p>
+                <div className="text-center min-w-0">
+                  <p className={`text-[9px] sm:text-[10px] font-bold leading-none truncate max-w-[52px] sm:max-w-[72px] ${active ? 'text-slate-900 dark:text-white' : done ? 'text-emerald-500' : 'text-slate-400'}`}>{s.label}</p>
                 </div>
               </div>
             );
@@ -502,7 +502,7 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
       </div>
 
       {/* Separador decorativo */}
-      <div className="h-px bg-gradient-to-r from-transparent via-slate-200 dark:via-slate-700 to-transparent mb-5" />
+      <div className="h-px bg-gradient-to-r from-transparent via-slate-200 dark:via-slate-700 to-transparent mb-4 sm:mb-5" />
 
       {/* STEP 1: Excel */}
       {step === 1 && (
@@ -513,7 +513,7 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
               e.preventDefault();
               handleFile(e.dataTransfer.files?.[0]);
             }}
-            className="group border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 flex flex-col items-center justify-center text-center transition-all hover:border-accent-500/60 hover:bg-accent-500/5 cursor-pointer"
+            className="group border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-5 sm:p-8 flex flex-col items-center justify-center text-center transition-all hover:border-accent-500/60 hover:bg-accent-500/5 cursor-pointer"
             onClick={() => fileRef.current?.click()}
           >
             <input
@@ -531,7 +531,7 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
             ) : (
               <>
                 <div className="p-3 bg-accent-500/10 rounded-2xl mb-3 transition-transform group-hover:scale-105">
-                  <UploadCloud className="w-8 h-8 text-accent-500" />
+                  <UploadCloud className="w-6 h-6 sm:w-8 sm:h-8 text-accent-500" />
                 </div>
                 <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
                   Arrastra tu archivo Excel aquí o <span className="text-accent-500 underline">haz clic para seleccionarlo</span>
@@ -632,7 +632,7 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
 
       {/* STEP 2: Message */}
       {step === 2 && parsed && (
-        <div className="space-y-5">
+        <div className="space-y-4 sm:space-y-5">
           <div className="flex items-center gap-3 px-4 py-3 bg-emerald-500/5 border border-emerald-500/20 rounded-xl">
             <FileSpreadsheet className="w-5 h-5 text-emerald-500 shrink-0" />
             <div className="min-w-0">
@@ -1045,8 +1045,8 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
 
       {/* STEP 3: Schedule */}
       {step === 3 && parsed && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-3 gap-3">
+        <div className="space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             {scheduleOptions.map((opt) => {
               const Icon = opt.icon;
               const isActive = scheduleType === opt.value;
@@ -1054,13 +1054,13 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
                 <button
                   key={opt.value}
                   onClick={() => setScheduleType(opt.value)}
-                  className={`px-4 py-4 rounded-xl border-2 text-center transition-all ${isActive
+                  className={`px-2 py-3 sm:px-4 sm:py-4 rounded-xl border-2 text-center transition-all ${isActive
                       ? 'border-accent-500 bg-accent-500/10'
                       : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                     }`}
                 >
-                  <Icon className={`w-6 h-6 mx-auto mb-2 ${isActive ? 'text-accent-500' : 'text-slate-400'}`} />
-                  <p className={`text-sm font-bold ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-500'}`}>{opt.label}</p>
+                  <Icon className={`w-5 h-5 sm:w-6 sm:h-6 mx-auto mb-1.5 sm:mb-2 ${isActive ? 'text-accent-500' : 'text-slate-400'}`} />
+                  <p className={`text-xs sm:text-sm font-bold ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-500'}`}>{opt.label}</p>
                   <p className="text-[10px] text-slate-400 mt-0.5">{opt.desc}</p>
                 </button>
               );

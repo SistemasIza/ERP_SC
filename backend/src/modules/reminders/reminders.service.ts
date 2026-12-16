@@ -196,6 +196,10 @@ export class RemindersService {
   private activeSends: Map<string, SendState> = new Map();
   // Se desactiva sola si la migracion que agrega whatsapp_message_id no esta aplicada.
   private wamidTrackingAvailable: boolean | null = null;
+  // Cache de contadores sent/failed por organizacion (recuento desde reminder_contacts).
+  private countsCache = new Map<string, { at: number; map: Map<string, { sent: number; failed: number }> }>();
+  private static readonly COUNTS_TTL_MS = 60_000;
+  private static readonly COUNTS_TIMEOUT_MS = 6_000;
 
   isSending(reminderId: string): boolean {
     return this.activeSends.has(reminderId);
@@ -321,43 +325,90 @@ export class RemindersService {
     // resultado del envio; los fallos de entrega que reporta Meta por webhook
     // actualizan reminder_contacts.status sin tocar esos contadores. Recalculamos
     // desde los contactos para que la lista muestre el mismo detalle que el popup.
-    // Una sola pasada paginada en vez de 2 counts por recordatorio (la tabla puede
-    // ser grande y cada count serializado hacia que /api/reminders diera timeout).
-    const ids = rows.map((r) => r.id);
-    const counts = new Map<string, { sent: number; failed: number }>();
-    const PAGE = 1000;
-    let offset = 0;
-    let keepFetching = true;
-    while (keepFetching) {
-      const { data: contacts, error: contactsError } = await supabase
-        .from('reminder_contacts')
-        .select('reminder_id, status')
-        .in('reminder_id', ids)
-        .range(offset, offset + PAGE - 1);
+    // Los envios activos (sending/paused) ya actualizan sus contadores en vivo,
+    // asi que se saltan el recuento para no mostrar datos cacheados viejos.
+    const recountIds = rows.filter((r) => r.status !== 'sending' && r.status !== 'paused').map((r) => r.id);
+    if (recountIds.length === 0) return rows;
 
-      if (contactsError) {
-        console.error('[Reminders] Error counting contacts:', contactsError);
-        break;
-      }
-      (contacts || []).forEach((c: any) => {
-        const entry = counts.get(c.reminder_id) || { sent: 0, failed: 0 };
-        if (c.status === 'sent') entry.sent++;
-        else if (c.status === 'failed') entry.failed++;
-        counts.set(c.reminder_id, entry);
-      });
-      if (!contacts || contacts.length < PAGE) keepFetching = false;
-      else offset += PAGE;
-    }
-
+    const counts = await this.getDeliveryCounts(organizationId, recountIds);
     rows.forEach((r) => {
+      if (r.status === 'sending' || r.status === 'paused') return;
       const c = counts.get(r.id);
-      if (c) {
-        r.sent = c.sent;
-        r.failed = c.failed;
+      if (c && (c.sent > 0 || c.failed > 0)) {
+        r.sent = Math.max(Number(r.sent) || 0, c.sent);
+        r.failed = Math.max(Number(r.failed) || 0, c.failed);
       }
     });
 
     return rows;
+  }
+
+  // Recuento de enviados/fallidos desde reminder_contacts, con cache por
+  // organizacion y timeout: si Supabase esta lento se devuelven los contadores
+  // guardados en vez de dejar que /api/reminders supere el limite de 10s.
+  private async getDeliveryCounts(
+    organizationId: string,
+    reminderIds: string[],
+  ): Promise<Map<string, { sent: number; failed: number }>> {
+    const cached = this.countsCache.get(organizationId);
+    const now = Date.now();
+    if (cached && now - cached.at < RemindersService.COUNTS_TTL_MS) {
+      const filtered = new Map<string, { sent: number; failed: number }>();
+      for (const id of reminderIds) {
+        const c = cached.map.get(id);
+        if (c) filtered.set(id, c);
+      }
+      return filtered;
+    }
+
+    const fetchCounts = async () => {
+      const counts = new Map<string, { sent: number; failed: number }>();
+      const PAGE = 1000;
+      let offset = 0;
+      let keepFetching = true;
+      let complete = true;
+      while (keepFetching) {
+        const { data: contacts, error: contactsError } = await supabase
+          .from('reminder_contacts')
+          .select('reminder_id, status')
+          .in('reminder_id', reminderIds)
+          .in('status', ['sent', 'delivered', 'read', 'failed'])
+          .order('reminder_id', { ascending: true })
+          .range(offset, offset + PAGE - 1);
+
+        if (contactsError) {
+          console.error('[Reminders] Error counting contacts:', contactsError);
+          complete = false;
+          break;
+        }
+        (contacts || []).forEach((c: any) => {
+          const entry = counts.get(c.reminder_id) || { sent: 0, failed: 0 };
+          if (c.status === 'sent' || c.status === 'delivered' || c.status === 'read') entry.sent++;
+          else if (c.status === 'failed') entry.failed++;
+          counts.set(c.reminder_id, entry);
+        });
+        if (!contacts || contacts.length < PAGE) keepFetching = false;
+        else offset += PAGE;
+      }
+      return { counts, complete };
+    };
+
+    try {
+      const result = await Promise.race([
+        fetchCounts(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), RemindersService.COUNTS_TIMEOUT_MS)),
+      ]);
+      if (result === null) return new Map();
+      // Solo cachear resultados completos: uno parcial mostraria cifras incorrectas
+      // durante 60s y ademas taparia el reintento en la siguiente llamada.
+      if (result.complete) {
+        this.countsCache.set(organizationId, { at: now, map: result.counts });
+      }
+      return result.counts;
+    } catch (err) {
+      console.error('[Reminders] Error recounting delivery:', err);
+      return new Map();
+    }
   }
 
   async getReminder(reminderId: string, organizationId: string) {
@@ -385,7 +436,23 @@ export class RemindersService {
     let rows = contacts || [];
     try {
       const reminder = await this.getReminder(reminderId, organizationId);
-      if (reminder) rows = await this.enrichContactsWithDelivery(rows, reminder, organizationId);
+      if (reminder) {
+        rows = await this.enrichContactsWithDelivery(rows, reminder, organizationId);
+        // Si obtuvimos todos los contactos y los contadores enriquecidos difieren
+        // de lo guardado en `reminders`, sincronizamos para que la vista de cards
+        // muestre exactamente las mismas cifras que el popup.
+        if (offset === 0 && rows.length === (count || rows.length) && reminder.status !== 'sending' && reminder.status !== 'paused') {
+          const enrichedSent = rows.filter((c: any) => c.status === 'sent' || !!c.read_at || !!c.delivered_at).length;
+          const enrichedFailed = rows.filter((c: any) => c.status === 'failed').length;
+          if (enrichedSent !== (Number(reminder.sent) || 0) || enrichedFailed !== (Number(reminder.failed) || 0)) {
+            await supabase
+              .from('reminders')
+              .update({ sent: enrichedSent, failed: enrichedFailed, updated_at: new Date().toISOString() })
+              .eq('id', reminderId);
+            this.countsCache.delete(organizationId);
+          }
+        }
+      }
     } catch (enrichErr: any) {
       console.warn('[Reminders] No se pudo enriquecer el estado de entrega:', enrichErr?.message || enrichErr);
     }

@@ -288,7 +288,7 @@ export const Organizations = () => {
 
         {/* Modal Reusable Structure */}
         {(isModalOpen || editingOrg) && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-md animate-in fade-in duration-300">
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/40 backdrop-blur-md animate-in fade-in duration-300">
             <div className="bg-white dark:bg-[#0f1115] w-full max-w-md rounded-[2rem] border border-slate-200 dark:border-white/5 shadow-2xl overflow-hidden relative">
               <PopupHeaderAccent />
               {/* Background decoration */}

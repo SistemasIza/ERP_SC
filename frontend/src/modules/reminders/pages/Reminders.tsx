@@ -113,6 +113,78 @@ const formatLimaDateTime = (iso?: string | null, opts?: { short?: boolean }): st
   }).format(date);
 };
 
+const META_ERROR_HINTS: Record<string, { title: string; detail: string }> = {
+  '131048': {
+    title: 'Límite de envíos / Spam alcanzado',
+    detail: 'Meta bloqueó temporalmente el envío por enviar demasiados mensajes rápido o por baja interacción. Aumenta la pausa entre mensajes o espera unas horas.',
+  },
+  '131049': {
+    title: 'Bloqueado por protección de ecosistema Meta',
+    detail: 'WhatsApp no entregó el mensaje porque este contacto ya recibió muchas plantillas de marketing sin responder o interactúa poco. No es un error del número.',
+  },
+  '131026': {
+    title: 'Número sin WhatsApp o no válido',
+    detail: 'El número no tiene WhatsApp activo, no aceptó los términos de Meta o está mal escrito.',
+  },
+  '131047': {
+    title: 'Ventana de 24 horas cerrada',
+    detail: 'Pasaron más de 24h desde el último mensaje del cliente. Para volver a escribirle debes usar una plantilla aprobada.',
+  },
+  '131050': {
+    title: 'El usuario bloqueó mensajes de marketing',
+    detail: 'El contacto eligió no recibir mensajes promocionales de empresas en WhatsApp.',
+  },
+  '131056': {
+    title: 'Límite por contacto alcanzado',
+    detail: 'Se enviaron demasiados mensajes seguidos a este mismo número en poco tiempo.',
+  },
+  '130429': {
+    title: 'Límite de velocidad de la API',
+    detail: 'Se enviaron demasiados mensajes por segundo desde tu cuenta de WhatsApp Business.',
+  },
+  '131031': {
+    title: 'Cuenta restringida o bloqueada',
+    detail: 'Tu cuenta de WhatsApp Business tiene una restricción activa en Meta Business Suite.',
+  },
+  '132000': {
+    title: 'Faltan variables en la plantilla',
+    detail: 'La cantidad de parámetros enviados no coincide con los campos {{1}}, {{2}}... de la plantilla.',
+  },
+  '132001': {
+    title: 'Plantilla no encontrada o no aprobada',
+    detail: 'La plantilla fue eliminada, pausada o el idioma seleccionado no coincide con el aprobado en Meta.',
+  },
+  '132015': {
+    title: 'Plantilla pausada por baja calidad',
+    detail: 'Meta pausó temporalmente esta plantilla por reportes o baja interacción de usuarios.',
+  },
+  '133010': {
+    title: 'Teléfono de empresa no registrado',
+    detail: 'El número emisor no está registrado o activo en WhatsApp Cloud API.',
+  },
+};
+
+const formatMetaError = (rawError: string): { title: string; detail: string; raw: string } | null => {
+  const codeMatch = rawError.match(/\b(13\d{4})\b/);
+  if (codeMatch && META_ERROR_HINTS[codeMatch[1]]) {
+    return { ...META_ERROR_HINTS[codeMatch[1]], raw: rawError };
+  }
+  const lower = rawError.toLowerCase();
+  if (lower.includes('spam rate limit')) {
+    return { ...META_ERROR_HINTS['131048'], raw: rawError };
+  }
+  if (lower.includes('healthy ecosystem')) {
+    return { ...META_ERROR_HINTS['131049'], raw: rawError };
+  }
+  if (lower.includes('re-engagement') || lower.includes('24 hour')) {
+    return { ...META_ERROR_HINTS['131047'], raw: rawError };
+  }
+  if (lower.includes('not a valid whatsapp') || lower.includes('incapable of receiving')) {
+    return { ...META_ERROR_HINTS['131026'], raw: rawError };
+  }
+  return null;
+};
+
 type DeliveryState = 'failed' | 'sent' | 'pending';
 
 const getDeliveryState = (c: {
@@ -366,10 +438,24 @@ export const Reminders = () => {
       setReplies(replyMap);
       setDetail(row);
       detailRef.current = row;
-    } catch {
+      if (Array.isArray(row.contacts) && row.contacts.length > 0 && row.status !== 'sending' && row.status !== 'paused') {
+        const syncedSent = row.contacts.filter((c: any) => c.status === 'sent' || !!c.read_at || !!c.delivered_at).length;
+        const syncedFailed = row.contacts.filter((c: any) => c.status === 'failed').length;
+        setReminders((prev) =>
+          prev.map((r) => (r.id === row.id ? { ...r, sent: syncedSent, failed: syncedFailed } : r))
+        );
+      }
+    } catch (err: any) {
       if (detailRequestRef.current === requestId) {
-        setDetail(null);
-        detailRef.current = null;
+        // Solo cerrar si el recordatorio ya no existe; en errores transitorios
+        // (timeout, red, Supabase lento) mantener el popup: el polling de
+        // loadReminders vuelve a pedir el detalle y lo completa solo.
+        if (err?.response?.status === 404) {
+          setDetail(null);
+          detailRef.current = null;
+        } else {
+          setDetailLoading(false);
+        }
       }
     } finally {
       if (detailRequestRef.current === requestId) setDetailLoading(false);
@@ -861,38 +947,37 @@ export const Reminders = () => {
                       : 0;
                   const sentPct = reminder.total > 0 ? (reminder.sent / reminder.total) * 100 : 0;
                   const failedPct = reminder.total > 0 ? (reminder.failed / reminder.total) * 100 : 0;
+                  const pendingCount = Math.max(0, reminder.total - reminder.sent - reminder.failed);
                   const pendingPct = Math.max(0, 100 - sentPct - failedPct);
                   const ScheduleIcon = scheduleTypeMeta[reminder.schedule_type]?.icon || Bell;
                   return (
                     <div
                       key={reminder.id}
                       onClick={() => openDetail(reminder)}
-                      className={`group bg-white dark:bg-slate-800/60 border rounded-2xl p-4 hover:shadow-lg transition-all cursor-pointer ${reminder.failed > 0
+                      className={`group flex flex-col h-full bg-white dark:bg-slate-800/60 border rounded-2xl p-4 hover:shadow-lg transition-all cursor-pointer ${reminder.failed > 0
                         ? 'border-red-300/70 dark:border-red-500/30 hover:border-red-400/60 hover:shadow-red-500/10'
                         : 'border-slate-200/80 dark:border-slate-700/60 hover:border-accent-500/40 hover:shadow-accent-500/5'
                         }`}
                     >
                       {/* Header */}
-                      <div className="flex items-start justify-between mb-3">
-                        <div className="flex items-center gap-3">
+                      <div className="flex items-start justify-between gap-2 mb-3 min-h-[48px]">
+                        <div className="flex items-center gap-3 min-w-0">
                           <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${statusTone[reminder.status] || statusTone.draft}`}>
                             <Bell className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
-                            <p className="font-bold text-slate-900 dark:text-white text-sm leading-tight truncate max-w-[150px]">
+                            <p className="font-bold text-slate-900 dark:text-white text-sm leading-tight truncate max-w-[165px]" title={reminder.name}>
                               {reminder.name}
                             </p>
                             <div className="flex items-center gap-1 mt-0.5">
-                              <ScheduleIcon className="w-3 h-3 text-slate-400" />
-                              <span className="text-[10px] text-slate-400">
+                              <ScheduleIcon className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="text-[10px] text-slate-400 truncate">
                                 {scheduleTypeMeta[reminder.schedule_type]?.label || reminder.schedule_type}
                               </span>
                             </div>
-                            {scheduleDetail(reminder) && (
-                              <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-0.5 truncate max-w-[170px]" title={scheduleDetail(reminder) || ''}>
-                                {scheduleDetail(reminder)}
-                              </p>
-                            )}
+                            <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-0.5 truncate max-w-[170px] min-h-[14px]" title={scheduleDetail(reminder) || ''}>
+                              {scheduleDetail(reminder) || '\u00A0'}
+                            </p>
                           </div>
                         </div>
                         <StatusBadge status={reminder.status} variant={statusVariant(reminder.status)} />
@@ -901,7 +986,7 @@ export const Reminders = () => {
                       {/* Progress */}
                       <div className="mb-3">
                         <div className="flex justify-between text-[10px] font-bold mb-1">
-                          <span className="text-slate-500">
+                          <span className="text-slate-500 dark:text-slate-400">
                             {reminder.sent}/{reminder.total} enviados
                             {reminder.failed > 0 && <span className="text-red-500 font-bold"> · {reminder.failed} fallidos</span>}
                           </span>
@@ -921,24 +1006,32 @@ export const Reminders = () => {
                             />
                           )}
                         </div>
-                        {(reminder.sent > 0 || reminder.failed > 0) && (
-                          <div className="flex items-center gap-1.5 mt-1.5">
-                            {reminder.sent > 0 && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
-                                <CheckCircle2 className="w-3 h-3" />{reminder.sent} enviados
-                              </span>
-                            )}
-                            {reminder.failed > 0 && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-red-500/15 text-red-600 dark:text-red-400 text-[10px] font-bold border border-red-500/25">
-                                <XCircle className="w-3 h-3" />{reminder.failed} fallidos
-                              </span>
-                            )}
-                          </div>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2 min-h-[24px]">
+                          {reminder.sent > 0 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" />{reminder.sent} enviados
+                            </span>
+                          )}
+                          {reminder.failed > 0 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-red-500/15 text-red-600 dark:text-red-400 text-[10px] font-bold border border-red-500/25">
+                              <XCircle className="w-3 h-3" />{reminder.failed} fallidos
+                            </span>
+                          )}
+                          {pendingCount > 0 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700/60 text-slate-500 dark:text-slate-300 text-[10px] font-bold">
+                              <Clock className="w-3 h-3" />{pendingCount} pendientes
+                            </span>
+                          )}
+                          {reminder.total === 0 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700/60 text-slate-400 text-[10px] font-bold">
+                              Sin contactos
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {/* Actions row */}
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-700/50">
+                      <div className="mt-auto flex items-center justify-between pt-2.5 border-t border-slate-100 dark:border-slate-700/50">
                         <div className="flex items-center gap-1">
                           {reminder.status === 'sending' ? (
                             <button
@@ -1002,21 +1095,21 @@ export const Reminders = () => {
       {/* ===== DETAIL POPUP ===== */}
       {!!detail && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[80] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
           role="dialog"
           aria-modal="true"
           aria-labelledby="detail-popup-title"
         >
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={closeDetail} />
-          <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col h-[92dvh] sm:h-[85dvh] overflow-hidden">
+          <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col h-[82dvh] sm:h-[78dvh] overflow-hidden">
             <PopupHeaderAccent />
 
             {/* ── HEADER ── */}
-            <div className="relative shrink-0 px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="relative shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4 border-b border-slate-100 dark:border-slate-800">
               {/* gradiente lateral decorativo */}
               <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-accent-500 via-accent-400 to-accent-600 rounded-l-2xl" />
               <div className="pl-3">
-                <div className="flex items-start gap-3">
+                <div className="flex items-start gap-3 flex-wrap">
                   <div className="w-10 h-10 rounded-xl bg-accent-500/10 flex items-center justify-center shrink-0 border border-accent-500/20">
                     <Send className="w-4.5 h-4.5 text-accent-500" />
                   </div>
@@ -1049,6 +1142,8 @@ export const Reminders = () => {
                           Enviando en tiempo real: {detail.sent + detail.failed} de {detail.total} contactos ({detailProgress}%)
                         </p>
                       </div>
+                    ) : detailLoading ? (
+                      <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">Cargando detalle…</p>
                     ) : (
                       <p className="text-xs mt-0.5">
                         <span className="text-emerald-600 dark:text-emerald-400 font-bold">{stats.sent} entregados</span>
@@ -1068,7 +1163,7 @@ export const Reminders = () => {
                       title="Descargar reporte Excel (.xlsx) con todos los contactos y estados de entrega"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5" />
-                      <span>{exportingId === detail.id ? 'Descargando...' : 'Excel'}</span>
+                      <span className="hidden sm:inline">{exportingId === detail.id ? 'Descargando...' : 'Excel'}</span>
                     </button>
                     <button
                       onClick={() => handleExportPdf(detail)}
@@ -1076,7 +1171,7 @@ export const Reminders = () => {
                       title="Descargar reporte en formato PDF imprimible"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>PDF</span>
+                      <span className="hidden sm:inline">PDF</span>
                     </button>
                     <button
                       onClick={closeDetail}
@@ -1109,7 +1204,7 @@ export const Reminders = () => {
             </div>
 
             {/* ── TABS ── */}
-            <div className="shrink-0 flex items-center gap-1 px-6 pt-2 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900">
+            <div className="shrink-0 flex items-center gap-1 px-4 sm:px-6 pt-2 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-x-auto">
               {[
                 { id: 'resumen', label: 'Resumen y Métricas', icon: LayoutGrid },
                 { id: 'contactos', label: `Detalle de Contactos (${detail.total})`, icon: Users },
@@ -1125,7 +1220,7 @@ export const Reminders = () => {
                         : 'border-transparent text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
                       }`}
                   >
-                    <Icon className="w-3.5 h-3.5" /> {tab.label}
+                    <Icon className="w-3.5 h-3.5 shrink-0" /> <span className="whitespace-nowrap">{tab.label}</span>
                   </button>
                 );
               })}
@@ -1138,9 +1233,9 @@ export const Reminders = () => {
                   <Loader size="md" />
                 </div>
               ) : detailTab === 'resumen' ? (
-                <div className="p-6 space-y-5">
+                <div className="p-4 sm:p-6 space-y-5">
                   {/* STATS CARDS */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
                     <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 rounded-xl">
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Contactos</p>
                       <p className="text-lg font-black text-slate-900 dark:text-white mt-0.5">{stats.total}</p>
@@ -1194,7 +1289,7 @@ export const Reminders = () => {
                       <MessageSquare className="w-3.5 h-3.5 text-accent-500" />
                       <span className="text-xs font-bold text-slate-500 uppercase tracking-wide">Mensaje / Plantilla Utilizada</span>
                     </div>
-                    <div className="bg-slate-50 dark:bg-white/[0.02] border border-slate-100 dark:border-slate-800 rounded-xl p-4">
+                    <div className="bg-slate-50 dark:bg-white/[0.02] border border-slate-100 dark:border-slate-800 rounded-xl p-3.5 sm:p-4">
                       <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
                         {detail.message_template.replace(/\{\{\s*[\w-]+\s*\}\}/g, '').replace(/\u200B/g, '').trim() || detail.message_template}
                       </p>
@@ -1204,7 +1299,7 @@ export const Reminders = () => {
               ) : (
                 <div className="flex flex-col h-full">
                   {/* BARRA DE FILTROS DE CONTACTOS */}
-                  <div className="shrink-0 p-4 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-3">
+                  <div className="shrink-0 p-3 sm:p-4 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2.5 sm:space-y-3">
                     <div className="flex flex-col sm:flex-row items-center gap-2.5 justify-between">
                       {/* Tabs de estado */}
                       <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl w-full sm:w-auto overflow-x-auto">
@@ -1244,7 +1339,7 @@ export const Reminders = () => {
 
                   {/* LISTA DE CONTACTOS CON ESTADO DE ENTREGA */}
                   <div className="flex-1 overflow-auto">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-6 py-2 sticky top-0 bg-slate-50 dark:bg-slate-800/80 backdrop-blur border-b border-slate-100 dark:border-slate-700 z-10 min-w-[620px]">
+                    <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-4 sm:px-6 py-2 sticky top-0 bg-slate-50 dark:bg-slate-800/80 backdrop-blur border-b border-slate-100 dark:border-slate-700 z-10 min-w-[560px]">
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Contacto & Datos</span>
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Estado de Entrega</span>
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">¿Siguió la Conversación?</span>
@@ -1276,7 +1371,7 @@ export const Reminders = () => {
                         return (
                           <div
                             key={c.id}
-                            className="grid grid-cols-[1fr_auto_auto_auto] items-start gap-3 px-6 py-3.5 border-b border-slate-50 dark:border-slate-700/50 last:border-0 hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors min-w-[620px]"
+                            className="grid grid-cols-[1fr_auto_auto_auto] items-start gap-3 px-4 sm:px-6 py-3 border-b border-slate-50 dark:border-slate-700/50 last:border-0 hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors min-w-[560px]"
                           >
                             <div className="flex items-start gap-2.5 min-w-0">
                               <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${isSent ? 'bg-emerald-500/10 text-emerald-500' :
@@ -1321,12 +1416,25 @@ export const Reminders = () => {
                                   <MessageSquare className="w-3 h-3" />
                                   {openingChatPhone === c.phone ? 'Abriendo chat...' : 'Ir al chat'}
                                 </button>
-                                {isFailed && c.error_message && (
-                                  <div className="mt-1 flex items-start gap-1 p-1.5 bg-red-500/10 border border-red-500/20 rounded-lg text-[10px] text-red-600 dark:text-red-400 font-mono">
-                                    <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
-                                    <span className="break-all">{c.error_message}</span>
-                                  </div>
-                                )}
+                                {isFailed && c.error_message && (() => {
+                                  const friendly = formatMetaError(c.error_message);
+                                  return (
+                                    <div className="mt-1.5 flex items-start gap-1.5 p-2 bg-red-500/10 border border-red-500/20 rounded-lg text-[10px] text-red-700 dark:text-red-300">
+                                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-500" />
+                                      <div className="min-w-0 space-y-0.5">
+                                        {friendly ? (
+                                          <>
+                                            <p className="font-bold leading-snug">{friendly.title}</p>
+                                            <p className="text-[10px] text-red-600/90 dark:text-red-300/90 leading-snug">{friendly.detail}</p>
+                                            <p className="text-[9px] font-mono text-red-500/75 dark:text-red-400/70 break-all">{friendly.raw}</p>
+                                          </>
+                                        ) : (
+                                          <span className="font-mono break-all">{c.error_message}</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             </div>
 
@@ -1377,7 +1485,7 @@ export const Reminders = () => {
 
             {/* ── FOOTER ── */}
             {detail && !detailLoading && (
-              <div className="shrink-0 px-6 py-3.5 border-t border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-between">
+              <div className="shrink-0 px-4 sm:px-6 py-3 border-t border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {detail.status === 'sending' ? (
                     <button
