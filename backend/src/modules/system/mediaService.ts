@@ -154,7 +154,7 @@ const MEDIA_DOWNLOAD_MAX_BYTES = 32 * 1024 * 1024;
 
 // Descarga un archivo público y devuelve buffer + mime type. Reintenta con
 // confirm=t cuando Drive responde la página intermedia de "archivo grande".
-async function downloadPublicMedia(url: string): Promise<{ buffer: Buffer; mimeType: string }> {
+export async function downloadPublicMedia(url: string): Promise<{ buffer: Buffer; mimeType: string }> {
   const fetchOnce = (u: string) => axios.get(u, {
     responseType: 'arraybuffer',
     timeout: 30000,

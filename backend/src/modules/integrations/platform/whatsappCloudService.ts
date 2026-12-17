@@ -15,6 +15,7 @@ import { supabase } from '../../../core/config/supabase';
 import { handleIncomingMessage } from '../../bots/engine/flow-core';
 import { publishMessageChange } from '../../chat/messageEvents';
 import { graphemeLength, sliceGraphemes } from '../../../core/utils/text';
+import { downloadPublicMedia, normalizeMediaUrl } from '../../system/mediaService';
 
 // Binario de ffmpeg: variable de entorno, binario empaquetado (ffmpeg-static)
 // o el del sistema. Sin ffmpeg no se puede generar el ogg/opus que WhatsApp
@@ -43,6 +44,98 @@ export async function convertToOggOpus(input: Buffer, ext: string): Promise<Buff
   } finally {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* noop */ }
   }
+}
+
+// Sube un Buffer a Graph API (/media -> media_id) y envía el mensaje.
+// Compartido por sendMediaBuffer (data URL del panel) y el fallback de
+// sendMediaMessage cuando Meta no puede descargar el link directamente.
+async function sendMediaBufferToGraph(params: {
+  phoneNumberId: string;
+  accessToken: string;
+  phoneNumber: string;
+  buffer: Buffer;
+  mimeType: string;
+  mediaType?: string;
+  filename?: string;
+  caption?: string;
+}) {
+  const { phoneNumberId, accessToken, phoneNumber } = params;
+  const mediaType = params.mediaType || 'image';
+  const mediaBase = `https://graph.facebook.com/v21.0/${phoneNumberId}`;
+
+  const ext = params.mimeType.split('/')[1]?.split('+')[0] || 'bin';
+  const filename = params.filename || `upload-${Date.now()}.${ext}`;
+
+  // WhatsApp (Cloud API) solo reproduce notas de voz en `audio/ogg` (opus).
+  // El audio capturado en el navegador suele venir en webm/mp4 que Meta
+  // sube pero no entrega. Convertimos a ogg/opus con ffmpeg antes de subir.
+  let uploadMime = params.mimeType;
+  let uploadBuffer: Buffer = params.buffer;
+  let uploadFilename = filename;
+  if (mediaType === 'audio') {
+    const conv = await convertToOggOpus(uploadBuffer, ext);
+    if (!conv) {
+      // Enviar webm/mp4 como audio hace que el destinatario no escuche nada:
+      // es preferible fallar con un mensaje claro.
+      throw new Error('No se pudo convertir el audio a ogg/opus (ffmpeg no disponible en el servidor).');
+    }
+    uploadMime = 'audio/ogg';
+    uploadBuffer = conv;
+    uploadFilename = `voice-${Date.now()}.ogg`;
+  }
+
+  // 1) Subir el media a Graph API -> media_id (multipart)
+  const uploadForm = new FormData();
+  uploadForm.append('messaging_product', 'whatsapp');
+  uploadForm.append('type', uploadMime);
+  uploadForm.append('filename', uploadFilename);
+  uploadForm.append('file', uploadBuffer, { filename: uploadFilename, contentType: uploadMime });
+
+  console.log(`[whatsapp] upload media type=${mediaType} mine=${uploadMime} bytes=${uploadBuffer.length}`);
+
+  const uploadRes = await axios.post(`${mediaBase}/media`, uploadForm, {
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      ...uploadForm.getHeaders(),
+    },
+  });
+  const mediaId: string = uploadRes.data?.id;
+  if (!mediaId) {
+    throw new Error('No se pudo subir el media a WhatsApp');
+  }
+
+  // 2) Enviar el mensaje referenciando el media_id
+  // Restricciones de Meta según el tipo:
+  //  - `filename` solo es válido en `document` (rechaza en image/video/audio).
+  //  - `caption` es inválido en `audio` (rechaza: "Unexpected key caption on param audio").
+  const mediaBody: any = { id: mediaId };
+  if (mediaType !== 'audio' && mediaType !== 'sticker' && params.caption) {
+    mediaBody.caption = params.caption;
+  }
+  if ((mediaType === 'document') && params.filename) {
+    mediaBody.filename = params.filename;
+  }
+
+  const sendRes = await axios({
+    method: 'POST',
+    url: `${mediaBase}/messages`,
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    data: {
+      messaging_product: 'whatsapp',
+      to: phoneNumber,
+      type: mediaType,
+      [mediaType]: mediaBody,
+    },
+  }).catch((err: any) => {
+    const metaErr = err?.response?.data?.error;
+    console.error(`[whatsapp] SEND ${mediaType} FAIL ->`, metaErr ? JSON.stringify(metaErr) : (err?.message || err));
+    throw err;
+  });
+
+  return sendRes.data;
 }
 
 export class WhatsAppCloudService extends BasePlatformService {
@@ -170,14 +263,16 @@ config: {
 
       if (!contact) return;
 
-      // Get or create conversation
-      let { data: conversation } = await supabase
+      // Get or create conversation (la más reciente; .single() fallaba con duplicados)
+      const { data: convRows } = await supabase
         .from('conversations')
         .select('*')
         .eq('organization_id', connection.organizationId)
         .eq('contact_id', contact.id)
         .eq('platform_connection_id', connection.id)
-        .single();
+        .order('last_message_at', { ascending: false, nullsFirst: false })
+        .limit(1);
+      let conversation = convRows && convRows.length > 0 ? convRows[0] : null;
 
       if (!conversation) {
         const { data: newConv } = await supabase
@@ -505,29 +600,58 @@ config: {
       sendMediaMessage: async (to: string, url: string, options?: any) => {
         const phoneNumber = to.includes('@') ? to.split('@')[0] : to;
         const apiUrl = `https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`;
-        
+
         const mediaType = options?.type || 'image';
         const mediaPayload: any = { link: url };
         if (mediaType !== 'audio' && mediaType !== 'sticker' && options?.caption) {
           mediaPayload.caption = options.caption;
         }
-        
-        const response = await axios({
-          method: 'POST',
-          url: apiUrl,
-          headers: {
-            'Authorization': `Bearer ${config.accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          data: {
-            messaging_product: 'whatsapp',
-            to: phoneNumber,
-            type: mediaType,
-            [mediaType]: mediaPayload,
-          },
-        });
 
-        return response.data;
+        try {
+          const response = await axios({
+            method: 'POST',
+            url: apiUrl,
+            headers: {
+              'Authorization': `Bearer ${config.accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            data: {
+              messaging_product: 'whatsapp',
+              to: phoneNumber,
+              type: mediaType,
+              [mediaType]: mediaPayload,
+            },
+          });
+
+          return response.data;
+        } catch (linkError: any) {
+          // Meta no siempre puede descargar el link (Google Drive, CDNs con
+          // auth, HTML intermedio, etc.). Fallback: descargar el archivo en el
+          // servidor y subirlo a Graph API como media_id.
+          const metaErr = linkError?.response?.data?.error;
+          console.warn(`[whatsapp] sendMediaMessage link FALLÓ (${metaErr?.code || ''} ${metaErr?.message || linkError?.message}); reintentando con upload`);
+
+          const { buffer, mimeType } = await downloadPublicMedia(normalizeMediaUrl(url));
+          // Si el tipo quedó en el default 'image' pero el archivo real es otro,
+          // se detecta por el mime type para no enviar un tipo incorrecto a Meta.
+          const detectedType = mediaType !== 'image'
+            ? mediaType
+            : mimeType.startsWith('video/') ? 'video'
+            : mimeType.startsWith('audio/') ? 'audio'
+            : mimeType.startsWith('image/') ? 'image'
+            : 'document';
+
+          return sendMediaBufferToGraph({
+            phoneNumberId: config.phoneNumberId,
+            accessToken: config.accessToken,
+            phoneNumber,
+            buffer,
+            mimeType,
+            mediaType: detectedType,
+            filename: options?.fileName || options?.filename,
+            caption: options?.caption,
+          });
+        }
       },
 
       // Sube un media en base64 (data URL) a Graph API y lo envía por media id.
@@ -536,7 +660,6 @@ config: {
       sendMediaBuffer: async (to: string, base64: string, options?: any) => {
         const phoneNumber = to.includes('@') ? to.split('@')[0] : to;
         const mediaType = options?.type || 'image';
-        const mediaBase = `https://graph.facebook.com/v21.0/${config.phoneNumberId}`;
 
         // Extraer mime type y bytes del data URL (ej: data:image/png;base64,XXXX
         // o data:audio/webm;codecs=opus;base64,XXXX). Permite parámetros extra
@@ -546,82 +669,18 @@ config: {
           throw new Error('Formato de base64/mediaUrl no válido');
         }
         const mimeType = match[1];
-        const base64Data = match[2];
-        const buffer = Buffer.from(base64Data, 'base64');
+        const buffer = Buffer.from(match[2], 'base64');
 
-        const ext = mimeType.split('/')[1]?.split('+')[0] || 'bin';
-        const filename = options?.filename || `upload-${Date.now()}.${ext}`;
-
-        // WhatsApp (Cloud API) solo reproduce notas de voz en `audio/ogg` (opus).
-        // El audio capturado en el navegador suele venir en webm/mp4 que Meta
-        // sube pero no entrega. Convertimos a ogg/opus con ffmpeg antes de subir.
-        let uploadMime = mimeType;
-        let uploadBuffer: Buffer = buffer;
-        let uploadFilename = filename;
-        if (mediaType === 'audio') {
-          const conv = await convertToOggOpus(uploadBuffer, ext);
-          if (!conv) {
-            // Enviar webm/mp4 como audio hace que el destinatario no escuche nada:
-            // es preferible fallar con un mensaje claro.
-            throw new Error('No se pudo convertir el audio a ogg/opus (ffmpeg no disponible en el servidor).');
-          }
-          uploadMime = 'audio/ogg';
-          uploadBuffer = conv;
-          uploadFilename = `voice-${Date.now()}.ogg`;
-        }
-
-        // 1) Subir el media a Graph API -> media_id (multipart)
-        const uploadForm = new FormData();
-        uploadForm.append('messaging_product', 'whatsapp');
-        uploadForm.append('type', uploadMime);
-        uploadForm.append('filename', uploadFilename);
-        uploadForm.append('file', uploadBuffer, { filename: uploadFilename, contentType: uploadMime });
-
-        console.log(`[whatsapp] upload media type=${mediaType} mine=${uploadMime} bytes=${uploadBuffer.length}`);
-
-        const uploadRes = await axios.post(`${mediaBase}/media`, uploadForm, {
-          headers: {
-            'Authorization': `Bearer ${config.accessToken}`,
-            ...uploadForm.getHeaders(),
-          },
+        return sendMediaBufferToGraph({
+          phoneNumberId: config.phoneNumberId,
+          accessToken: config.accessToken,
+          phoneNumber,
+          buffer,
+          mimeType,
+          mediaType,
+          filename: options?.filename,
+          caption: options?.caption,
         });
-        const mediaId: string = uploadRes.data?.id;
-        if (!mediaId) {
-          throw new Error('No se pudo subir el media a WhatsApp');
-        }
-
-        // 2) Enviar el mensaje referenciando el media_id
-        // Restricciones de Meta según el tipo:
-        //  - `filename` solo es válido en `document` (rechaza en image/video/audio).
-        //  - `caption` es inválido en `audio` (rechaza: "Unexpected key caption on param audio").
-        const mediaBody: any = { id: mediaId };
-        if (mediaType !== 'audio' && mediaType !== 'sticker' && options?.caption) {
-          mediaBody.caption = options.caption;
-        }
-        if ((mediaType === 'document') && options?.filename) {
-          mediaBody.filename = options.filename;
-        }
-
-        const sendRes = await axios({
-          method: 'POST',
-          url: `${mediaBase}/messages`,
-          headers: {
-            'Authorization': `Bearer ${config.accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          data: {
-            messaging_product: 'whatsapp',
-            to: phoneNumber,
-            type: mediaType,
-            [mediaType]: mediaBody,
-          },
-        }).catch((err: any) => {
-          const metaErr = err?.response?.data?.error;
-          console.error(`[whatsapp] SEND ${mediaType} FAIL ->`, metaErr ? JSON.stringify(metaErr) : (err?.message || err));
-          throw err;
-        });
-
-        return sendRes.data;
       },
 
       sendLocationMessage: async (to: string, location: { latitude: number; longitude: number; name?: string; address?: string }) => {

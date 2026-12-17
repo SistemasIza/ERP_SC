@@ -1194,13 +1194,16 @@ router.post('/start', async (req, res) => {
     }
 
     // Buscar conversación existente o crear una nueva
-    let { data: conversation } = await supabase
+    // (.maybeSingle() fallaba con duplicados y creaba conversaciones nuevas)
+    const { data: convRows } = await supabase
       .from('conversations')
       .select('*')
       .eq('organization_id', orgId)
       .eq('contact_id', contact.id)
       .eq('platform_type', conversationPlatformType)
-      .maybeSingle();
+      .order('last_message_at', { ascending: false, nullsFirst: false })
+      .limit(1);
+    let conversation = convRows && convRows.length > 0 ? convRows[0] : null;
 
     if (!conversation) {
       const { data: newConv } = await supabase

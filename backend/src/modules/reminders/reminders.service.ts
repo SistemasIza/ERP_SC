@@ -1322,13 +1322,16 @@ export class RemindersService {
             }
 
             if (dbContact?.id) {
-              // 2. Buscar o crear conversación
-              let { data: conv } = await supabase
+              // 2. Buscar o crear conversación (la más reciente; .maybeSingle()
+              // fallaba con duplicados y creaba conversaciones nuevas)
+              const { data: convRows } = await supabase
                 .from('conversations')
                 .select('id')
                 .eq('organization_id', orgId)
                 .eq('contact_id', dbContact.id)
-                .maybeSingle();
+                .order('last_message_at', { ascending: false, nullsFirst: false })
+                .limit(1);
+              let conv = convRows && convRows.length > 0 ? convRows[0] : null;
 
               if (!conv) {
                 const insertConv: any = {

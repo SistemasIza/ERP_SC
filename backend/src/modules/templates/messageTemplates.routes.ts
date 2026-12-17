@@ -164,14 +164,17 @@ router.post('/send-template', async (req: any, res: any) => {
 
     let conversation: any = null;
     if (contact) {
-      // Buscar conversación existente
-      const { data: existingConv } = await supabase
+      // Buscar conversación existente (la más reciente; .maybeSingle() fallaba
+      // con duplicados y creaba conversaciones nuevas)
+      const { data: convRows } = await supabase
         .from('conversations')
         .select('*')
         .eq('organization_id', orgId)
         .eq('contact_id', contact.id)
         .eq('platform_type', 'whatsapp_cloud')
-        .maybeSingle();
+        .order('last_message_at', { ascending: false, nullsFirst: false })
+        .limit(1);
+      const existingConv = convRows && convRows.length > 0 ? convRows[0] : null;
 
       if (existingConv) {
         conversation = existingConv;

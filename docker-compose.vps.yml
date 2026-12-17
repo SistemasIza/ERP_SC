@@ -1,0 +1,45 @@
+# docker-compose.vps.yml — Despliegue mínimo para VPS (backend + frontend)
+# Uso: docker compose -f docker-compose.vps.yml up -d --build
+#
+# Requisitos previos:
+#   - backend/.env con SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, VAPID_*,
+#     FRONTEND_URL=https://tudominio.com, WHATSAPP_* según corresponda.
+#   - DNS del dominio apuntando al VPS.
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: sparktree-backend
+    env_file:
+      - ./backend/.env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - AUTH_STATE_PATH=/tmp/auth_state
+    volumes:
+      # Persiste las sesiones de WhatsApp (Baileys) entre redeploys.
+      # Sin esto, cada rebuild obliga a escanear el QR de nuevo.
+      - wa_auth_state:/tmp/auth_state
+    expose:
+      - "3000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # Misma URL pública del sitio (nginx enruta /api al backend)
+        VITE_API_URL: ${VITE_API_URL:-https://tudominio.com/api}
+    container_name: sparktree-frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  wa_auth_state:

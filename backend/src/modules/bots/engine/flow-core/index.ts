@@ -433,14 +433,20 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
           // puedan descargar el adjunto.
           const sendUrl = await resolveFlowMediaUrl(url, organizationConfig.organizationId);
           console.log(`[Flow Engine] Sending media (${type}): ${sendUrl}`);
-          const res = await waService.sendMediaMessage(senderPhone, sendUrl, {
-            jid: contactJid,
-            caption: caption,
-            type: type,
-            fileName: node.data?.fileName,
-            viewOnce: !!node.data?.isViewOnce
-          });
-          await saveOutgoingMessage('media', { url: sendUrl, caption, type, fileName: node.data?.fileName, viewOnce: !!node.data?.isViewOnce }, res);
+          try {
+            const res = await waService.sendMediaMessage(senderPhone, sendUrl, {
+              jid: contactJid,
+              caption: caption,
+              type: type,
+              fileName: node.data?.fileName,
+              viewOnce: !!node.data?.isViewOnce
+            });
+            await saveOutgoingMessage('media', { url: sendUrl, caption, type, fileName: node.data?.fileName, viewOnce: !!node.data?.isViewOnce }, res);
+          } catch (mediaError: any) {
+            // Un adjunto que falla no debe tumbar el resto del flujo.
+            const metaErr = mediaError?.response?.data?.error;
+            console.error(`[Flow Engine] ERROR sending media (${type}):`, metaErr ? JSON.stringify(metaErr) : (mediaError?.message || mediaError));
+          }
         }
       } else if (node.type === 'capture' || node.type === 'capture_phone') {
         const question = node.data?.question || (node.type === 'capture_phone' ? 'Por favor, ingresa tu número de celular:' : '?');

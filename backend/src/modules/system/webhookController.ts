@@ -359,12 +359,17 @@ async function processIncomingMessage(message: any, changeValue: any) {
     }
 
     // Upsert Conversation
-    let { data: conversation } = await supabase
+    // NOTA: .single()/.maybeSingle() fallan cuando el contacto ya tiene varias
+    // conversaciones (duplicados históricos) y eso creaba una nueva en cada
+    // mensaje. Se toma siempre la más reciente.
+    const { data: convRows } = await supabase
       .from('conversations')
       .select('*')
       .eq('organization_id', organization.id)
       .eq('contact_id', contact.id)
-      .single();
+      .order('last_message_at', { ascending: false, nullsFirst: false })
+      .limit(1);
+    let conversation = convRows && convRows.length > 0 ? convRows[0] : null;
 
     let connectionMethod = organization.whatsapp_connection_method || 'qr';
     let platformConnectionId: string | null = null;
