@@ -126,6 +126,9 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
   const [soundEnabled, setSoundEnabledState] = useState(() => localStorage.getItem('agent-alert-sound') !== 'false');
   const [desktopEnabled, setDesktopEnabledState] = useState(() => localStorage.getItem('agent-alert-desktop') !== 'false');
   const [desktopPermission, setDesktopPermission] = useState<DesktopPermission>(() => getDesktopPermission());
+  // Aviso para activar notificaciones push (PWA/celular). Se muestra cuando el
+  // permiso aún no fue respondido ('default') y no fue pospuesto recientemente.
+  const [showPushBanner, setShowPushBanner] = useState(false);
 
   const setSoundEnabled = (enabled: boolean) => {
     setSoundEnabledState(enabled);
@@ -327,6 +330,33 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
    * Contador de notificaciones no leídas
    */
   const unreadCount = notifications.filter(n => !n.read).length;
+
+  // =============================================================================
+  // AVISO DE ACTIVACIÓN DE NOTIFICACIONES PUSH
+  // =============================================================================
+
+  useEffect(() => {
+    if (!user || !isPushSupported()) return;
+    // Solo cuando el usuario aún no ha respondido al permiso del navegador.
+    if (Notification.permission !== 'default') return;
+    // Si pospuso el aviso hace menos de 3 días, no insistir.
+    const dismissedAt = Number(localStorage.getItem('push-banner-dismissed-at') || 0);
+    if (Date.now() - dismissedAt < 3 * 24 * 60 * 60 * 1000) return;
+    setShowPushBanner(true);
+  }, [user]);
+
+  const dismissPushBanner = () => {
+    localStorage.setItem('push-banner-dismissed-at', String(Date.now()));
+    setShowPushBanner(false);
+  };
+
+  const handleEnablePush = async () => {
+    const permission = await enableDesktopNotifications();
+    setDesktopPermission(permission);
+    if (permission === 'granted') {
+      setShowPushBanner(false);
+    }
+  };
 
   // =============================================================================
   // SUSCRIPCIÓN WEB PUSH (PWA / celular)
@@ -584,6 +614,43 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
       enableDesktopNotifications
     }}>
       {children}
+
+      {/* Aviso para activar notificaciones push en este dispositivo (PWA/celular).
+          Sin esto, los mensajes nuevos no llegan si la app está cerrada. */}
+      {showPushBanner && (
+        <div className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:right-6 sm:w-[26rem] z-[100] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-4 flex items-start gap-3 animate-in slide-in-from-bottom-4 duration-300">
+          <div className="w-10 h-10 rounded-xl bg-accent-500/10 text-accent-600 dark:text-accent-400 flex items-center justify-center shrink-0">
+            <Bell className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-black text-slate-900 dark:text-white">Activa las notificaciones</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+              Para recibir alertas de mensajes nuevos en este dispositivo aunque la app esté cerrada, permite las notificaciones.
+            </p>
+            <div className="flex items-center gap-2 mt-3">
+              <button
+                onClick={() => { void handleEnablePush(); }}
+                className="px-4 py-2 rounded-lg bg-accent-500 hover:bg-accent-600 text-white text-xs font-black transition-colors"
+              >
+                Activar
+              </button>
+              <button
+                onClick={dismissPushBanner}
+                className="px-4 py-2 rounded-lg text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+              >
+                Ahora no
+              </button>
+            </div>
+          </div>
+          <button
+            onClick={dismissPushBanner}
+            className="text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 transition-colors shrink-0"
+            aria-label="Cerrar aviso"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </NotificationContext.Provider>
   );
 };

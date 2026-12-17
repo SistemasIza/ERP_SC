@@ -421,8 +421,18 @@ config: {
       const showBack = !!options?.showBackButton;
       const backButton = showBack ? { id: 'btn_back', title: backLabel, text: backLabel } : null;
 
-      // allButtons = opciones reales + (opcional) btn_back
-      const allButtons = backButton ? [...originalButtons, backButton] : [...originalButtons];
+      // Opción "Volver al inicio" (btn_home): aparece junto a "Volver" cuando
+      // el contacto ya navegó dentro del flujo.
+      const homeLabel = options?.homeButtonLabel || 'Volver al inicio';
+      const showHome = !!options?.showHomeButton;
+      const homeButton = showHome ? { id: 'btn_home', title: homeLabel, text: homeLabel } : null;
+
+      // allButtons = opciones reales + (opcional) btn_back + (opcional) btn_home
+      const allButtons = [
+        ...originalButtons,
+        ...(backButton ? [backButton] : []),
+        ...(homeButton ? [homeButton] : []),
+      ];
 
       const buttonMapping: { [key: string]: string } = {};
 
@@ -432,14 +442,11 @@ config: {
       });
 
       // Helper to build a numbered text list (no option limit).
-      // Opción "Volver" se muestra al final separada para no contaminar la
-      // numeración de opciones reales.
       const buildNumberedText = () => {
-        const numberedOptions = originalButtons.map((btn, index) => {
+        const numberedOptions = allButtons.map((btn, index) => {
           return `${index + 1}. ${btn.title || btn.text || `Opción ${index + 1}`}`;
         }).join('\n');
-        const backLine = backButton ? `\n${allButtons.length}. ${backLabel}` : '';
-        return `${bodyText}\n\n${numberedOptions}${backLine}\n\nResponde con el número de tu opción`;
+        return `${bodyText}\n\n${numberedOptions}\n\nResponde con el número de tu opción`;
       };
 
       // Meta "list" interactive soporta hasta 10 filas por sección. Se usa para
@@ -473,11 +480,19 @@ config: {
       // Meta "list" interactive: each row is clickable and opens a vertical
       // list ("Ver opciones"). Supports up to 10 rows per section.
       const buildListInteractive = () => {
-        const rows = allButtons.map((btn, index) => ({
-          id: btn.id || `btn_${index}`,
-          title: sliceGraphemes(btn.title || btn.text || `Opción ${index + 1}`, 24),
-          description: btn.description ? sliceGraphemes(btn.description, 72) : undefined,
-        }));
+        const rows = allButtons.map((btn, index) => {
+          const fullTitle = String(btn.title || btn.text || `Opción ${index + 1}`);
+          const truncated = graphemeLength(fullTitle) > 24;
+          return {
+            id: btn.id || `btn_${index}`,
+            title: sliceGraphemes(fullTitle, 24),
+            // Si el título no cabe en la fila (24 chars), se muestra completo
+            // en la descripción (72 chars) para no perder información.
+            description: btn.description
+              ? sliceGraphemes(btn.description, 72)
+              : truncated ? sliceGraphemes(fullTitle, 72) : undefined,
+          };
+        });
 
         const sections: any[] = [];
         for (let i = 0; i < rows.length; i += 10) {
@@ -523,7 +538,10 @@ config: {
       const optionTitle = (btn: any, i: number) => String(btn?.title || btn?.text || `Opción ${i + 1}`);
       const maxTitleLen = allButtons.reduce((max: number, btn: any, i: number) => Math.max(max, graphemeLength(optionTitle(btn, i))), 0);
       const canUseNativeButtons = allButtons.length <= 3 && maxTitleLen <= 20;
-      const canUseList = allButtons.length <= 10 && maxTitleLen <= 24;
+      // List interactivo: hasta 10 filas. Los títulos largos (24-72 chars) ya no
+      // obligan a caer a texto numerado: se truncan en la fila y el texto
+      // completo va en la descripción. Solo >72 chars o >10 filas usan números.
+      const canUseList = allButtons.length <= 10 && maxTitleLen <= 72;
 
       const sendNumberedText = async () => {
         const numberedResponse = await axios({
@@ -602,56 +620,64 @@ config: {
         const apiUrl = `https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`;
 
         const mediaType = options?.type || 'image';
-        const mediaPayload: any = { link: url };
-        if (mediaType !== 'audio' && mediaType !== 'sticker' && options?.caption) {
-          mediaPayload.caption = options.caption;
+        // preferUpload (usado por el motor de flujos): Meta descarga los links
+        // de forma asíncrona, así que un texto enviado justo después puede
+        // llegar ANTES que el adjunto. Subir el archivo y enviar media_id evita
+        // esa reordenación porque el media ya está en los servidores de Meta.
+        const preferUpload = !!options?.preferUpload;
+
+        if (!preferUpload) {
+          const mediaPayload: any = { link: url };
+          if (mediaType !== 'audio' && mediaType !== 'sticker' && options?.caption) {
+            mediaPayload.caption = options.caption;
+          }
+
+          try {
+            const response = await axios({
+              method: 'POST',
+              url: apiUrl,
+              headers: {
+                'Authorization': `Bearer ${config.accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              data: {
+                messaging_product: 'whatsapp',
+                to: phoneNumber,
+                type: mediaType,
+                [mediaType]: mediaPayload,
+              },
+            });
+
+            return response.data;
+          } catch (linkError: any) {
+            // Meta no siempre puede descargar el link (Google Drive, CDNs con
+            // auth, HTML intermedio, etc.). Fallback: descargar el archivo en
+            // el servidor y subirlo a Graph API como media_id.
+            const metaErr = linkError?.response?.data?.error;
+            console.warn(`[whatsapp] sendMediaMessage link FALLÓ (${metaErr?.code || ''} ${metaErr?.message || linkError?.message}); reintentando con upload`);
+          }
         }
 
-        try {
-          const response = await axios({
-            method: 'POST',
-            url: apiUrl,
-            headers: {
-              'Authorization': `Bearer ${config.accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            data: {
-              messaging_product: 'whatsapp',
-              to: phoneNumber,
-              type: mediaType,
-              [mediaType]: mediaPayload,
-            },
-          });
+        const { buffer, mimeType } = await downloadPublicMedia(normalizeMediaUrl(url));
+        // Si el tipo quedó en el default 'image' pero el archivo real es otro,
+        // se detecta por el mime type para no enviar un tipo incorrecto a Meta.
+        const detectedType = mediaType !== 'image'
+          ? mediaType
+          : mimeType.startsWith('video/') ? 'video'
+          : mimeType.startsWith('audio/') ? 'audio'
+          : mimeType.startsWith('image/') ? 'image'
+          : 'document';
 
-          return response.data;
-        } catch (linkError: any) {
-          // Meta no siempre puede descargar el link (Google Drive, CDNs con
-          // auth, HTML intermedio, etc.). Fallback: descargar el archivo en el
-          // servidor y subirlo a Graph API como media_id.
-          const metaErr = linkError?.response?.data?.error;
-          console.warn(`[whatsapp] sendMediaMessage link FALLÓ (${metaErr?.code || ''} ${metaErr?.message || linkError?.message}); reintentando con upload`);
-
-          const { buffer, mimeType } = await downloadPublicMedia(normalizeMediaUrl(url));
-          // Si el tipo quedó en el default 'image' pero el archivo real es otro,
-          // se detecta por el mime type para no enviar un tipo incorrecto a Meta.
-          const detectedType = mediaType !== 'image'
-            ? mediaType
-            : mimeType.startsWith('video/') ? 'video'
-            : mimeType.startsWith('audio/') ? 'audio'
-            : mimeType.startsWith('image/') ? 'image'
-            : 'document';
-
-          return sendMediaBufferToGraph({
-            phoneNumberId: config.phoneNumberId,
-            accessToken: config.accessToken,
-            phoneNumber,
-            buffer,
-            mimeType,
-            mediaType: detectedType,
-            filename: options?.fileName || options?.filename,
-            caption: options?.caption,
-          });
-        }
+        return sendMediaBufferToGraph({
+          phoneNumberId: config.phoneNumberId,
+          accessToken: config.accessToken,
+          phoneNumber,
+          buffer,
+          mimeType,
+          mediaType: detectedType,
+          filename: options?.fileName || options?.filename,
+          caption: options?.caption,
+        });
       },
 
       // Sube un media en base64 (data URL) a Graph API y lo envía por media id.

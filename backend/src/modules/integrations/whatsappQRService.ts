@@ -353,36 +353,49 @@ class WhatsAppQRService {
     return await this.socket.sendMessage(jid, { text: body });
   }
 
-  async sendButtonMessage(to: string, bodyText: string, buttons: any[], options?: { jid?: string; showBackButton?: boolean; backButtonLabel?: string; listButtonLabel?: string }) {
+  async sendButtonMessage(to: string, bodyText: string, buttons: any[], options?: { jid?: string; showBackButton?: boolean; backButtonLabel?: string; showHomeButton?: boolean; homeButtonLabel?: string; listButtonLabel?: string }) {
     const jid = options?.jid || (to.includes('@') ? to : `${to}@s.whatsapp.net`);
-    
+
     console.log(`[QR Service] Creating interactive message for ${buttons.length} options`);
     console.log(`[QR Service] To JID: ${jid}`);
     console.log(`[QR Service] Body text: ${bodyText}`);
     console.log(`[QR Service] Buttons:`, buttons);
 
+    // Opciones de navegación del flujo: "Volver" y "Volver al inicio".
+    const extras: any[] = [];
+    if (options?.showBackButton) {
+      const label = options?.backButtonLabel || 'Volver';
+      extras.push({ id: 'btn_back', title: label, text: label });
+    }
+    if (options?.showHomeButton) {
+      const label = options?.homeButtonLabel || 'Volver al inicio';
+      extras.push({ id: 'btn_home', title: label, text: label });
+    }
+    const allButtons = [...buttons, ...extras];
+
     // Guardar mapeo de números a IDs para procesar respuestas
     const buttonMapping: { [key: string]: string } = {};
-    buttons.forEach((btn, index) => {
+    allButtons.forEach((btn, index) => {
       buttonMapping[(index + 1).toString()] = btn.id || `btn-${index}`;
     });
 
-    // List-interactive "Ver opciones" para menús de hasta 10 opciones
-    // (más cómodo de leer que la lista numerada). Las filas tienen límite
-    // de 24 caracteres: si alguna opción es más larga, se usa texto
-    // numerado para no cortar el mensaje.
-    const maxTitleLen = buttons.reduce((max: number, btn: any, i: number) =>
+    // List-interactive "Ver opciones" para menús de hasta 10 opciones.
+    // Títulos >24 chars se truncan en la fila y el texto completo va en la
+    // descripción (72 chars); solo >72 chars o >10 opciones usan texto numerado.
+    const maxTitleLen = allButtons.reduce((max: number, btn: any, i: number) =>
       Math.max(max, graphemeLength(String(btn?.text || btn?.title || `Opción ${i + 1}`))), 0);
-    if (buttons.length <= 10 && maxTitleLen <= 24) {
-      const rows = buttons.map((btn: any, index: number) => ({
-        title: sliceGraphemes(btn.text || btn.title || `Opción ${index + 1}`, 24),
-        rowId: btn.id || `btn_${index}`,
-        description: btn.description ? sliceGraphemes(btn.description, 72) : undefined,
-      }));
-
-      if (options?.showBackButton && rows.length < 10) {
-        rows.push({ title: options?.backButtonLabel || 'Volver', rowId: 'btn_back', description: undefined });
-      }
+    if (allButtons.length <= 10 && maxTitleLen <= 72) {
+      const rows = allButtons.map((btn: any, index: number) => {
+        const fullTitle = String(btn.text || btn.title || `Opción ${index + 1}`);
+        const truncated = graphemeLength(fullTitle) > 24;
+        return {
+          title: sliceGraphemes(fullTitle, 24),
+          rowId: btn.id || `btn_${index}`,
+          description: btn.description
+            ? sliceGraphemes(btn.description, 72)
+            : truncated ? sliceGraphemes(fullTitle, 72) : undefined,
+        };
+      });
 
       const sections: any[] = [];
       for (let i = 0; i < rows.length; i += 10) {
@@ -416,7 +429,7 @@ class WhatsAppQRService {
     }
 
     // Formato numerado claro y fácil de usar
-    const numberedOptions = buttons.map((btn, index) => {
+    const numberedOptions = allButtons.map((btn, index) => {
       const number = index + 1;
       return `${number}. ${btn.text || btn.title || 'Opción'}`;
     }).join('\n');

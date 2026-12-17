@@ -256,12 +256,28 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
     ));
   }, [selectedNodeId]);
 
+  const MAX_MEDIA_UPLOAD_BYTES = 15 * 1024 * 1024;
+
+  // Cambia el origen del adjunto (enlace vs archivo subido). Cada modo conserva
+  // su propio valor y `mediaUrl` siempre queda con el activo (uno a la vez).
+  const handleMediaSourceChange = (source: 'url' | 'upload') => {
+    const data = selectedNode?.data || {};
+    const activeUrl = source === 'upload'
+      ? (data.uploadUrl || '')
+      : ((data.linkUrl ?? (data.mediaSource ? '' : data.mediaUrl)) || '');
+    updateNodeData({ mediaSource: source, mediaUrl: activeUrl });
+  };
+
   const handleMediaFileSelect = async (e: any) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !selectedNodeId) return;
-    setIsUploadingMedia(true);
     setMediaUploadError(null);
+    if (file.size > MAX_MEDIA_UPLOAD_BYTES) {
+      setMediaUploadError('El archivo supera el máximo de 15MB.');
+      return;
+    }
+    setIsUploadingMedia(true);
     try {
       const result = await uploadFlowMedia(file);
       const guessedType = file.type.startsWith('image/') ? 'image'
@@ -269,12 +285,14 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
         : file.type.startsWith('audio/') ? 'audio' : 'document';
       updateNodeData({
         mediaSource: 'upload',
+        uploadUrl: result.url,
+        uploadFileName: result.fileName || file.name,
         mediaUrl: result.url,
         fileName: result.fileName || file.name,
         mediaType: guessedType,
       });
     } catch (err: any) {
-      setMediaUploadError(err?.response?.data?.error || 'No se pudo subir el archivo');
+      setMediaUploadError(err?.response?.data?.error || err?.message || 'No se pudo subir el archivo');
     } finally {
       setIsUploadingMedia(false);
     }
@@ -1273,6 +1291,31 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
 )}
                         </div>
                       </div>
+
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                        <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest block">Navegación</label>
+                        <label className="flex items-center gap-3 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.data.showBackButton !== false}
+                            onChange={(e) => updateNodeData({ showBackButton: e.target.checked })}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-accent-500"
+                          />
+                          <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Opción "Volver" (nodo anterior)</span>
+                        </label>
+                        <label className="flex items-center gap-3 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.data.showHomeButton !== false}
+                            onChange={(e) => updateNodeData({ showHomeButton: e.target.checked })}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-accent-500"
+                          />
+                          <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Opción "Volver al inicio" (menú principal)</span>
+                        </label>
+                        <p className="text-[9px] font-medium text-slate-400 leading-relaxed">
+                          Se agregan automáticamente al final de las opciones cuando el cliente ya navegó en el flujo. Puedes desactivarlas por menú.
+                        </p>
+                      </div>
                     </div>
                   )}
 
@@ -1364,7 +1407,12 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                   )}
 
                   {selectedNode.type === 'media' && (() => {
-                    const mediaSource = selectedNode.data.mediaSource || 'url';
+                    const mediaSource = selectedNode.data.mediaSource
+                      || (selectedNode.data.uploadUrl ? 'upload' : 'url');
+                    const linkUrl = selectedNode.data.linkUrl
+                      ?? (mediaSource === 'url' ? selectedNode.data.mediaUrl : '') ?? '';
+                    const uploadUrl = selectedNode.data.uploadUrl || '';
+                    const uploadFileName = selectedNode.data.uploadFileName || selectedNode.data.fileName || '';
                     return (
                     <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
                       <div>
@@ -1372,19 +1420,22 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                         <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800/60 rounded-xl">
                           <button
                             type="button"
-                            onClick={() => updateNodeData({ mediaSource: 'url' })}
+                            onClick={() => handleMediaSourceChange('url')}
                             className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-wide transition-all ${mediaSource === 'url' ? 'bg-white dark:bg-slate-700 text-accent-600 dark:text-accent-400 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
                           >
                             <Link2 className="w-3.5 h-3.5" /> Enlace
                           </button>
                           <button
                             type="button"
-                            onClick={() => updateNodeData({ mediaSource: 'upload' })}
+                            onClick={() => handleMediaSourceChange('upload')}
                             className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-wide transition-all ${mediaSource === 'upload' ? 'bg-white dark:bg-slate-700 text-accent-600 dark:text-accent-400 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
                           >
                             <Upload className="w-3.5 h-3.5" /> Subir archivo
                           </button>
                         </div>
+                        <p className="mt-2 text-[9px] font-medium text-slate-400 leading-relaxed">
+                          Solo uno está activo: el que elijas reemplaza al anterior.
+                        </p>
                       </div>
 
                       {mediaSource === 'url' ? (
@@ -1392,8 +1443,11 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                           <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">URL del Archivo</label>
                           <input
                             type="text"
-                            value={selectedNode.data.mediaUrl || ''}
-                            onChange={(e) => updateNodeData({ mediaUrl: e.target.value })}
+                            value={linkUrl}
+                            onChange={(e) => updateNodeData({
+                              linkUrl: e.target.value,
+                              ...(mediaSource === 'url' ? { mediaUrl: e.target.value } : {}),
+                            })}
                             placeholder="https://ejemplo.com/imagen.jpg o enlace de Google Drive"
                             className="w-full px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none border-2 border-transparent focus:border-accent-500 transition-all font-mono"
                           />
@@ -1418,14 +1472,14 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                             className="w-full flex items-center justify-center gap-2 px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-accent-500 transition-all text-slate-600 dark:text-slate-300 disabled:opacity-60"
                           >
                             <Upload className="w-4 h-4" />
-                            {isUploadingMedia ? 'Subiendo...' : 'Seleccionar archivo'}
+                            {isUploadingMedia ? 'Subiendo...' : uploadUrl ? 'Reemplazar archivo' : 'Seleccionar archivo'}
                           </button>
                           {mediaUploadError && (
                             <p className="mt-2 text-[10px] font-bold text-rose-500">{mediaUploadError}</p>
                           )}
-                          {selectedNode.data.mediaUrl && !isUploadingMedia && (
-                            <p className="mt-2 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 truncate font-mono" title={selectedNode.data.mediaUrl}>
-                              ✓ {selectedNode.data.fileName || 'Archivo subido'}
+                          {uploadUrl && !isUploadingMedia && (
+                            <p className="mt-2 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 truncate font-mono" title={uploadUrl}>
+                              ✓ {uploadFileName || 'Archivo subido'}
                             </p>
                           )}
                         </div>

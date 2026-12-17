@@ -53,7 +53,37 @@ const extractPhoneFromText = (text: string): string | null => {
   return /^\+?[0-9]{7,15}$/.test(phone) ? phone : null;
 };
 
+// Serializa la ejecución del flujo por contacto: si llegan varios mensajes
+// seguidos, cada ejecución espera a que termine la anterior para que los
+// nodos (texto, media, botones) se envíen en orden y no se interpiren.
+const executionLocks = new Map<string, Promise<void>>();
+
+function withExecutionLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const prev = executionLocks.get(key) ?? Promise.resolve();
+  const current = prev.then(task, task);
+  const stored = current.then(() => undefined, () => undefined);
+  executionLocks.set(key, stored);
+  void stored.finally(() => {
+    if (executionLocks.get(key) === stored) executionLocks.delete(key);
+  });
+  return current;
+}
+
 export async function handleIncomingMessage(
+  message: any,
+  senderPhone: string,
+  organizationConfig: { phoneNumberId?: string; accessToken?: string, organizationId?: string, conversationId?: string, contactId?: string, whatsappConnectionId?: string, senderJid?: string },
+  waService: any, // Pass the service instance (Cloud or QR)
+  preloadedFlow?: any // Pass a specific flow if one is already resolved
+) {
+  const lockKey = organizationConfig.contactId
+    || `${organizationConfig.organizationId || 'org'}:${senderPhone}`;
+  return withExecutionLock(lockKey, () =>
+    handleIncomingMessageInternal(message, senderPhone, organizationConfig, waService, preloadedFlow)
+  );
+}
+
+async function handleIncomingMessageInternal(
   message: any,
   senderPhone: string,
   organizationConfig: { phoneNumberId?: string; accessToken?: string, organizationId?: string, conversationId?: string, contactId?: string, whatsappConnectionId?: string, senderJid?: string },
@@ -247,6 +277,16 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
     }
   };
 
+  // "Volver al inicio" (btn_home): reinicia el flujo por completo — limpia el
+  // historial de "Volver" y estados pendientes, y re-ejecuta el nodo trigger
+  // (menú principal) sin importar en qué punto esté el contacto.
+  const goHome = async (flow: any) => {
+    await setFlowHistory([]);
+    await clearConfirmationState();
+    const triggerNode = (flow.nodes || []).find((n: any) => n.type === 'trigger') || (flow.nodes && flow.nodes[0]);
+    if (triggerNode) await executeNode(flow, triggerNode.id);
+  };
+
   // Track flow execution start
   const trackFlowExecution = async (flowId: string, triggerWord?: string) => {
     try {
@@ -358,7 +398,13 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
             senderPhone,
             node.data?.bodyText || '',
             node.data?.buttons || [],
-            { jid: contactJid, showBackButton: history.length > 0, backButtonLabel: 'Volver' }
+            {
+              jid: contactJid,
+              showBackButton: history.length > 0 && node.data?.showBackButton !== false,
+              backButtonLabel: 'Volver',
+              showHomeButton: history.length > 0 && node.data?.showHomeButton !== false,
+              homeButtonLabel: 'Volver al inicio',
+            }
           );
           console.log(`[Flow Engine] Interactive message sent. Button mapping:`, res.buttonMapping);
           
@@ -405,7 +451,13 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
             senderPhone,
             question,
             confirmationButtons,
-            { jid: contactJid, showBackButton: history.length > 0, backButtonLabel: 'Volver' }
+            {
+              jid: contactJid,
+              showBackButton: history.length > 0 && node.data?.showBackButton !== false,
+              backButtonLabel: 'Volver',
+              showHomeButton: history.length > 0 && node.data?.showHomeButton !== false,
+              homeButtonLabel: 'Volver al inicio',
+            }
           );
           console.log(`[Flow Engine] Confirmation message sent. Button mapping:`, res.buttonMapping);
 
@@ -439,7 +491,11 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
               caption: caption,
               type: type,
               fileName: node.data?.fileName,
-              viewOnce: !!node.data?.isViewOnce
+              viewOnce: !!node.data?.isViewOnce,
+              // Cloud API: subir el adjunto como media_id en vez de link para
+              // que Meta no lo descargue de forma asíncrona y llegue después
+              // que los mensajes siguientes del flujo.
+              preferUpload: true,
             });
             await saveOutgoingMessage('media', { url: sendUrl, caption, type, fileName: node.data?.fileName, viewOnce: !!node.data?.isViewOnce }, res);
           } catch (mediaError: any) {
@@ -917,6 +973,13 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
               return;
             }
 
+            // Opción "Volver al inicio": reinicia el flujo desde el trigger.
+            if (buttonId === 'btn_home') {
+              console.log(`[Flow Engine] "Volver al inicio" detected, restarting flow`);
+              await goHome(flow);
+              return;
+            }
+
             if (flow && flow.edges) {
               // Si el botón seleccionado tiene notificación de agente configurada, disparar alerta
               const matchedBtn = (flow.nodes || [])
@@ -1050,6 +1113,13 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
     if (buttonId === 'btn_back' && flow) {
       console.log(`[Flow Engine] "Volver" detected (interactive), going back in history`);
       await goBack(flow);
+      return;
+    }
+
+    // Opción "Volver al inicio": reinicia el flujo desde el trigger.
+    if (buttonId === 'btn_home' && flow) {
+      console.log(`[Flow Engine] "Volver al inicio" detected (interactive), restarting flow`);
+      await goHome(flow);
       return;
     }
 
