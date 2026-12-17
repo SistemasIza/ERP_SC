@@ -5,6 +5,7 @@ import { PageBody } from '../../../components/layout/PageBody';
 import { Settings as SettingsIcon, Save, CheckCircle, User, Lock, Bell, Globe, Volume2, MonitorSmartphone } from 'lucide-react';
 import { Dropdown } from '../../../components/ui/Dropdown';
 import { useNotifications } from '../../../contexts/NotificationContext';
+import api from '../../../services/api';
 
 export const Settings = () => {
   const { user } = useAuth();
@@ -17,6 +18,8 @@ export const Settings = () => {
     enableDesktopNotifications,
   } = useNotifications();
   const [desktopPermissionBusy, setDesktopPermissionBusy] = useState(false);
+  const [pushTestBusy, setPushTestBusy] = useState(false);
+  const [pushTestResult, setPushTestResult] = useState<string | null>(null);
   
   const [profile, setProfile] = useState({
     fullName: '',
@@ -314,9 +317,37 @@ export const Settings = () => {
                   )}
 
                   {desktopPermission === 'granted' && (
-                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                      Notificaciones del navegador activadas.
-                    </p>
+                    <div className="space-y-2">
+                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                        Notificaciones del navegador activadas.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={pushTestBusy}
+                        onClick={async () => {
+                          setPushTestBusy(true);
+                          setPushTestResult(null);
+                          try {
+                            const { data } = await api.post('/push/test');
+                            setPushTestResult(
+                              data?.sent > 0
+                                ? `Push enviado a ${data.sent} dispositivo(s). Revisa la barra de notificaciones.`
+                                : 'No hay dispositivos suscritos o el envío falló. Revisa los logs del backend.'
+                            );
+                          } catch {
+                            setPushTestResult('Error al enviar la prueba. Verifica que el backend tenga las claves VAPID.');
+                          } finally {
+                            setPushTestBusy(false);
+                          }
+                        }}
+                        className="w-full py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
+                      >
+                        {pushTestBusy ? 'Enviando...' : 'Probar notificación push'}
+                      </button>
+                      {pushTestResult && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">{pushTestResult}</p>
+                      )}
+                    </div>
                   )}
 
                   {desktopPermission === 'denied' && (

@@ -34,8 +34,8 @@ export type PushPayload = {
  * Envía una notificación push a todas las suscripciones de una organización.
  * Las suscripciones expiradas (404/410) se eliminan automáticamente.
  */
-export async function sendPushToOrganization(organizationId: string | undefined, payload: PushPayload): Promise<void> {
-  if (!organizationId || !ensureConfigured()) return;
+export async function sendPushToOrganization(organizationId: string | undefined, payload: PushPayload): Promise<number> {
+  if (!organizationId || !ensureConfigured()) return 0;
 
   const { data: subs, error } = await supabase
     .from('push_subscriptions')
@@ -44,18 +44,19 @@ export async function sendPushToOrganization(organizationId: string | undefined,
 
   if (error) {
     console.error('[Push] Error fetching subscriptions:', error.message);
-    return;
+    return 0;
   }
-  if (!subs || subs.length === 0) return;
+  if (!subs || subs.length === 0) return 0;
 
   const body = JSON.stringify(payload);
-  await Promise.allSettled(subs.map(async (sub: any) => {
+  const results = await Promise.allSettled(subs.map(async (sub: any) => {
     try {
       await webpush.sendNotification(
         { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
         body,
         { TTL: 60 * 60 }
       );
+      return true;
     } catch (err: any) {
       const status = err?.statusCode;
       if (status === 404 || status === 410) {
@@ -63,8 +64,10 @@ export async function sendPushToOrganization(organizationId: string | undefined,
       } else {
         console.warn(`[Push] Fallo enviando a ${sub.endpoint.slice(0, 60)}...:`, err?.message || err);
       }
+      return false;
     }
   }));
+  return results.filter((r) => r.status === 'fulfilled' && r.value === true).length;
 }
 
 /**

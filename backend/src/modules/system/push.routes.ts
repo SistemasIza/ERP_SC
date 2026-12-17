@@ -1,7 +1,7 @@
 import express from 'express';
 import { supabase } from '../../core/config/supabase';
 import { tenantMiddleware } from '../../shared/middleware/tenant.middleware';
-import { getVapidPublicKey } from './pushService';
+import { getVapidPublicKey, sendPushToOrganization } from './pushService';
 
 const router = express.Router();
 
@@ -65,6 +65,27 @@ router.post('/unsubscribe', tenantMiddleware.use.bind(tenantMiddleware), async (
   } catch (error: any) {
     console.error('[Push API] Error unsubscribing:', error);
     res.status(500).json({ error: 'Failed to unsubscribe' });
+  }
+});
+
+// POST /api/push/test - envía una notificación push de prueba a los
+// dispositivos suscritos de la organización (para verificar la configuración).
+router.post('/test', tenantMiddleware.use.bind(tenantMiddleware), async (req, res) => {
+  try {
+    const orgId = (req as any).organizationId;
+    if (!orgId) return res.status(404).json({ error: 'Organization not found' });
+
+    const sent = await sendPushToOrganization(orgId, {
+      title: 'Notificación de prueba',
+      body: 'Si ves esto, las notificaciones push de la app funcionan correctamente.',
+      url: '/',
+      tag: 'push-test',
+    });
+
+    res.json({ success: true, sent });
+  } catch (error: any) {
+    console.error('[Push API] Error sending test push:', error);
+    res.status(500).json({ error: 'Failed to send test push' });
   }
 });
 
