@@ -125,6 +125,90 @@ export async function persistCloudMediaMessage(message: any, opts: {
   };
 }
 
+// Enlaces de Google Drive/Docs que el usuario puede pegar en un nodo de media.
+// Se normalizan a URLs de descarga directa porque ni Meta ni Baileys pueden
+// abrir la página HTML de "compartir" de Drive.
+export function normalizeMediaUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'drive.google.com' || host === 'docs.google.com') {
+      const fileMatch = parsed.pathname.match(/\/(?:file|document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/);
+      const id = fileMatch?.[1] || parsed.searchParams.get('id');
+      if (!id) return rawUrl;
+      if (host === 'docs.google.com') {
+        const kind = parsed.pathname.split('/')[1] || 'document';
+        const format = kind === 'spreadsheets' ? 'xlsx' : kind === 'presentation' ? 'pptx' : kind === 'document' ? 'docx' : 'pdf';
+        return `https://docs.google.com/${kind}/d/${id}/export?format=${format}`;
+      }
+      return `https://drive.google.com/uc?export=download&id=${id}`;
+    }
+  } catch { /* URL inválida: se devuelve tal cual */ }
+  return rawUrl;
+}
+
+const RESOLVED_MEDIA_CACHE = new Map<string, { url: string; expiresAt: number }>();
+const RESOLVED_MEDIA_CACHE_TTL = 24 * 60 * 60 * 1000;
+const RESOLVED_MEDIA_CACHE_MAX = 500;
+const MEDIA_DOWNLOAD_MAX_BYTES = 32 * 1024 * 1024;
+
+// Descarga un archivo público y devuelve buffer + mime type. Reintenta con
+// confirm=t cuando Drive responde la página intermedia de "archivo grande".
+async function downloadPublicMedia(url: string): Promise<{ buffer: Buffer; mimeType: string }> {
+  const fetchOnce = (u: string) => axios.get(u, {
+    responseType: 'arraybuffer',
+    timeout: 30000,
+    maxRedirects: 5,
+    maxContentLength: MEDIA_DOWNLOAD_MAX_BYTES,
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (compatible; SparkBot/1.0)',
+      'Accept': '*/*',
+    },
+    validateStatus: (status) => status >= 200 && status < 400,
+  });
+
+  let res = await fetchOnce(url);
+  let contentType = String(res.headers?.['content-type'] || '').split(';')[0].trim();
+  if ((!contentType || contentType.includes('text/html')) && /(^|\.)(drive|docs)\.google\.com$/.test(new URL(url).hostname)) {
+    res = await fetchOnce(`${url}${url.includes('?') ? '&' : '?'}confirm=t`);
+    contentType = String(res.headers?.['content-type'] || '').split(';')[0].trim();
+  }
+  if (!contentType || contentType.includes('text/html')) {
+    throw new Error(`El enlace no devuelve un archivo descargable (content-type: ${contentType || 'desconocido'})`);
+  }
+  return { buffer: Buffer.from(res.data), mimeType: contentType };
+}
+
+// Resuelve la URL de un adjunto de flujo a una URL pública directa y fiable.
+// Descarga el archivo y lo re-sube a chat-media para que tanto Cloud API
+// (Meta exige link público directo) como Baileys (QR) puedan enviarlo.
+// Si la descarga falla, devuelve la URL normalizada como fallback.
+export async function resolveFlowMediaUrl(rawUrl: string, organizationId?: string): Promise<string> {
+  const normalized = normalizeMediaUrl(rawUrl);
+  // Ya es un archivo de nuestro storage público o no hay org para re-hospedar.
+  if (!organizationId || normalized.includes('/storage/v1/object/public/')) return normalized;
+
+  const cacheKey = `${organizationId}|${normalized}`;
+  const cached = RESOLVED_MEDIA_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
+
+  try {
+    const { buffer, mimeType } = await downloadPublicMedia(normalized);
+    const publicUrl = await uploadChatMedia({
+      buffer,
+      mimeType,
+      organizationId,
+      keyBase: `flow-${createHash('sha256').update(normalized).digest('hex').slice(0, 24)}`,
+    });
+    if (RESOLVED_MEDIA_CACHE.size >= RESOLVED_MEDIA_CACHE_MAX) RESOLVED_MEDIA_CACHE.clear();
+    RESOLVED_MEDIA_CACHE.set(cacheKey, { url: publicUrl, expiresAt: Date.now() + RESOLVED_MEDIA_CACHE_TTL });
+    return publicUrl;
+  } catch (error) {
+    console.warn('[Media] No se pudo re-hospedar el adjunto del flujo; se usa la URL original:', error);
+    return normalized;
+  }
+}
+
 export function buildLocationContent(message: any): any | null {
   const loc = message?.location;
   if (!loc) return null;

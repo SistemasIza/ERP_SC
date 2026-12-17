@@ -185,7 +185,7 @@ export const deleteUsersBulk = async (ids: string[]) => {
 };
 
 export const getConversations = async (
-  params?: { limit?: number; offset?: number; search?: string; channel?: string; status?: string; conversationId?: string; summary?: boolean },
+  params?: { limit?: number; offset?: number; search?: string; channel?: string; status?: string; conversationId?: string; contactId?: string; summary?: boolean },
   signal?: AbortSignal
 ) => {
   try {
@@ -202,7 +202,7 @@ export const getConversations = async (
   }
 };
 
-const phoneSearchKeys = (raw: string): string[] => {
+export const phoneSearchKeys = (raw: string): string[] => {
   const digits = String(raw || '').replace(/\D/g, '');
   if (!digits) return [];
   const keys = new Set<string>([digits]);
@@ -1231,6 +1231,21 @@ export const uploadProductMedia = async (file: File) => {
     console.error('Error uploading media:', error);
     throw error;
   }
+};
+
+export const uploadFlowMedia = async (file: File) => {
+  const base64Data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = () => resolve((reader.result as string).split(',')[1]);
+    reader.onerror = reject;
+  });
+  const response = await api.post('/flows/upload-media', {
+    fileName: file.name,
+    contentType: file.type || 'application/octet-stream',
+    base64Data,
+  });
+  return response.data as { url: string; fileName: string };
 };
 
 // ============ Calendar endpoints ============

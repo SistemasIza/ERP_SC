@@ -14,6 +14,7 @@ import { handleIncomingMessage } from '../bots/engine/flow-core';
 import { sessionPersistenceService } from './sessionPersistenceService';
 import { messageQueueService } from '../../shared/services/messageQueueService';
 import { uploadChatMedia } from '../system/mediaService';
+import { notifyNewInboundMessage } from '../system/pushService';
 import { convertToOggOpus } from './platform/whatsappCloudService';
 import { io } from '../../api';
 import { publishMessageChange } from '../chat/messageEvents';
@@ -746,6 +747,13 @@ export class MultiWhatsAppService {
       conversationId: conversation.id,
       messageId: savedMessage?.id || message.id,
     });
+
+    notifyNewInboundMessage(
+      connection.organizationId,
+      contact?.profile_name || profileName,
+      usablePhone || senderPhone,
+      message.text?.body || message.interactive?.button_reply?.title || message.interactive?.list_reply?.title || `[${dbType}]`
+    );
 
     return { contact, conversation };
   }

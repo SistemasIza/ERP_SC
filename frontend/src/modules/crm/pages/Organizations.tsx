@@ -8,7 +8,7 @@ import { PageBody } from '../../../components/layout/PageBody';
 import { PageLoader } from '../../../components/layout/PageLoader';
 import { DataTable } from '../../../components/ui/DataTable';
 import { Badge } from '../../../components/ui/Badge';
-import { Modal, PopupHeaderAccent } from '../../../components/ui/Modal';
+import { Modal } from '../../../components/ui/Modal';
 import { KebabMenu } from '../../../components/ui/KebabMenu';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { SearchBar } from '../../../components/ui/SearchBar';
@@ -287,92 +287,70 @@ export const Organizations = () => {
         </PageBody>
 
         {/* Modal Reusable Structure */}
-        {(isModalOpen || editingOrg) && (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/40 backdrop-blur-md animate-in fade-in duration-300">
-            <div className="bg-white dark:bg-[#0f1115] w-full max-w-md rounded-[2rem] border border-slate-200 dark:border-white/5 shadow-2xl overflow-hidden relative">
-              <PopupHeaderAccent />
-              {/* Background decoration */}
-              <div className="absolute top-0 right-0 w-32 h-32 bg-accent-500/5 blur-3xl rounded-full -mr-16 -mt-16" />
+        <Modal
+          open={!!(isModalOpen || editingOrg)}
+          onClose={() => { setIsModalOpen(false); setEditingOrg(null); setFormData({ name: '', plan: 'free' }); }}
+          title={editingOrg ? 'Editar Empresa' : 'Nueva Empresa'}
+          subtitle={editingOrg ? 'Modifica los datos de la organización' : 'Registra una nueva empresa en el sistema'}
+          icon={<Building2 className="w-5 h-5 text-accent-500" />}
+          size="md"
+        >
+          <form onSubmit={editingOrg ? handleUpdateOrg : handleCreateOrg} className="space-y-5">
+            <div>
+              <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest px-1 mb-1.5">Nombre Comercial</label>
+              <input
+                type="text" required
+                value={formData.name}
+                onChange={e => setFormData({ ...formData, name: e.target.value })}
+                className="w-full px-4 py-3 dark:bg-white/5 border border-slate-200 dark:border-slate-800 rounded-xl focus:border-accent-500/50 focus:ring-4 focus:ring-accent-500/5 outline-none transition-all font-bold text-sm text-slate-900 dark:text-white placeholder-slate-400/60"
+                placeholder="Ej. GSC Corporation"
+              />
+            </div>
 
-              <div className="p-8 relative z-10">
-                <div className="flex items-center gap-4 mb-8">
-                  <div className="p-3 bg-accent-500/10 rounded-2xl text-accent-500 shadow-lg shadow-accent-500/10">
-                    <Building2 className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                      {editingOrg ? 'Editar Empresa' : 'Nueva Empresa'}
-                    </h2>
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">
-                      {editingOrg ? 'Modifica los datos de la organizaciÃ³n' : 'Registra una nueva empresa en el sistema'}
-                    </p>
-                  </div>
-                </div>
-
-                <form onSubmit={editingOrg ? handleUpdateOrg : handleCreateOrg} className="space-y-6">
-                  <div className="space-y-2">
-                    <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest px-1">Nombre Comercial</label>
-                    <div className="relative">
-                      <input
-                        type="text" required
-                        value={formData.name}
-                        onChange={e => setFormData({ ...formData, name: e.target.value })}
-                        className="w-full px-4 py-3.5 dark:bg-white/5 border border-slate-200 dark:border-slate-800 rounded-2xl focus:border-accent-500/50 focus:ring-4 focus:ring-accent-500/5 outline-none transition-all font-bold text-sm text-slate-900 dark:text-white placeholder-slate-400/60"
-                        placeholder="Ej. GSC Corporation"
-                      />
-                      <div className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400">
-                        <Building2 className="w-4 h-4" />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest px-1">Tipo de Plan</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        { value: 'free', label: 'Starter', desc: 'BÃ¡sico', color: 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700' },
-                        { value: 'pro', label: 'Growth', desc: 'Profesional', color: 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800' },
-                        { value: 'enterprise', label: 'Global', desc: 'Empresarial', color: 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-800' }
-                      ].map((plan) => (
-                        <button
-                          key={plan.value}
-                          type="button"
-                          onClick={() => setFormData({ ...formData, plan: plan.value })}
-                          className={`relative p-3 rounded-xl border-2 transition-all font-black text-[10px] uppercase tracking-widest ${formData.plan === plan.value
-                            ? `${plan.color} border-accent-500 shadow-lg shadow-accent-500/20`
-                            : `${plan.color} border-transparent hover:border-accent-500/30`
-                            }`}
-                        >
-                          <div className="font-black">{plan.label}</div>
-                          <div className="text-[8px] opacity-60 mt-0.5">{plan.desc}</div>
-                          {formData.plan === plan.value && (
-                            <div className="absolute top-1 right-1 w-2 h-2 bg-accent-500 rounded-full shadow-[0_0_8px_rgba(249,115,22,0.5)]" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex gap-3 pt-6 border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => { setIsModalOpen(false); setEditingOrg(null); setFormData({ name: '', plan: 'free' }); }}
-                      className="flex-1 py-3.5 text-slate-500 text-[10px] font-black uppercase tracking-widest hover:text-slate-700 transition-colors rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 py-3.5 bg-accent-500 text-black text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-accent-600 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-lg shadow-accent-500/25"
-                    >
-                      {editingOrg ? 'Actualizar Empresa' : 'Crear Empresa'}
-                    </button>
-                  </div>
-                </form>
+            <div>
+              <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest px-1 mb-1.5">Tipo de Plan</label>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { value: 'free', label: 'Starter', desc: 'Básico', color: 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700' },
+                  { value: 'pro', label: 'Growth', desc: 'Profesional', color: 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800' },
+                  { value: 'enterprise', label: 'Global', desc: 'Empresarial', color: 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-800' }
+                ].map((plan) => (
+                  <button
+                    key={plan.value}
+                    type="button"
+                    onClick={() => setFormData({ ...formData, plan: plan.value })}
+                    className={`relative p-3 rounded-xl border-2 transition-all font-black text-[10px] uppercase tracking-widest ${formData.plan === plan.value
+                      ? `${plan.color} border-accent-500 shadow-lg shadow-accent-500/20`
+                      : `${plan.color} border-transparent hover:border-accent-500/30`
+                      }`}
+                  >
+                    <div className="font-black">{plan.label}</div>
+                    <div className="text-[8px] opacity-60 mt-0.5">{plan.desc}</div>
+                    {formData.plan === plan.value && (
+                      <div className="absolute top-1 right-1 w-2 h-2 bg-accent-500 rounded-full shadow-[0_0_8px_rgba(249,115,22,0.5)]" />
+                    )}
+                  </button>
+                ))}
               </div>
             </div>
-          </div>
-        )}
+
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => { setIsModalOpen(false); setEditingOrg(null); setFormData({ name: '', plan: 'free' }); }}
+                className="flex-1 py-3 text-slate-500 text-[10px] font-black uppercase tracking-widest hover:text-slate-700 dark:hover:text-slate-300 transition-colors rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-3 bg-accent-500 text-black text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-accent-600 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-lg shadow-accent-500/25"
+              >
+                {editingOrg ? 'Actualizar Empresa' : 'Crear Empresa'}
+              </button>
+            </div>
+          </form>
+        </Modal>
 
         {/* Plans Info Modal */}
         <Modal

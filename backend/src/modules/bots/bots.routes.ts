@@ -1,6 +1,7 @@
 import express from 'express';
 import { supabase } from '../../core/config/supabase';
 import { tenantMiddleware } from '../../shared/middleware/tenant.middleware';
+import { uploadChatMedia } from '../system/mediaService';
 
 const router = express.Router();
 
@@ -793,6 +794,39 @@ router.put('/:id/reorder-nodes', tenantMiddleware.use.bind(tenantMiddleware), as
   } catch (error) {
     console.error('Error in PUT /flows/:id/reorder-nodes:', error);
     res.status(500).json({ error: 'Failed to reorder nodes' });
+  }
+});
+
+// POST /api/flows/upload-media
+// Sube un adjunto (imagen/video/documento) para usarlo en nodos de media del
+// constructor de bots. Devuelve una URL pública directa de chat-media.
+router.post('/upload-media', tenantMiddleware.use.bind(tenantMiddleware), async (req, res) => {
+  try {
+    const orgId = (req as any).organizationId;
+    if (!orgId) return res.status(404).json({ error: 'Organization not found' });
+
+    const { fileName, contentType, base64Data } = req.body || {};
+    if (!fileName || !contentType || !base64Data) {
+      return res.status(400).json({ error: 'Missing fileName, contentType or base64Data' });
+    }
+
+    const buffer = Buffer.from(base64Data, 'base64');
+    if (!buffer.length || buffer.length > 32 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Archivo vacío o demasiado grande (máx. 32MB)' });
+    }
+
+    const url = await uploadChatMedia({
+      buffer,
+      mimeType: contentType,
+      organizationId: orgId,
+      keyBase: `flow-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      filename: fileName,
+    });
+
+    res.json({ url, fileName });
+  } catch (error: any) {
+    console.error('[Flows API] Error uploading media:', error);
+    res.status(500).json({ error: 'Failed to upload media' });
   }
 });
 

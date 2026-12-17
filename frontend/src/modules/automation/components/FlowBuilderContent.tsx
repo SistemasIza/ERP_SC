@@ -38,7 +38,8 @@ import { Dropdown } from '../../../components/ui/Dropdown';
 import {
   Save, Bot, Play, Zap, Settings, Layers,
   Trash2, GitBranch, Sparkles, Library, UserCheck,
-  ChevronRight, Plus, BadgeInfo, HelpCircle, Edit2, Mail, BellRing
+  ChevronRight, Plus, BadgeInfo, HelpCircle, Edit2, Mail, BellRing,
+  Link2, Upload
 } from 'lucide-react';
 import {
   HiMiniPlus,
@@ -54,7 +55,7 @@ import {
   HiMiniStar,
   HiMiniCheckCircle
 } from "react-icons/hi2";
-import { saveFlows, getActiveConnectionsForFlow } from '../../../services/api';
+import { saveFlows, getActiveConnectionsForFlow, uploadFlowMedia } from '../../../services/api';
 import { Loader } from '../../../components/ui/Loader';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { BOT_CATEGORIES } from '../categories';
@@ -156,6 +157,9 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
   const [activeConnections, setActiveConnections] = useState<any[]>([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
+  const mediaFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const flowId = flowData.id || flowData._id;
@@ -251,6 +255,30 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
         : n
     ));
   }, [selectedNodeId]);
+
+  const handleMediaFileSelect = async (e: any) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedNodeId) return;
+    setIsUploadingMedia(true);
+    setMediaUploadError(null);
+    try {
+      const result = await uploadFlowMedia(file);
+      const guessedType = file.type.startsWith('image/') ? 'image'
+        : file.type.startsWith('video/') ? 'video'
+        : file.type.startsWith('audio/') ? 'audio' : 'document';
+      updateNodeData({
+        mediaSource: 'upload',
+        mediaUrl: result.url,
+        fileName: result.fileName || file.name,
+        mediaType: guessedType,
+      });
+    } catch (err: any) {
+      setMediaUploadError(err?.response?.data?.error || 'No se pudo subir el archivo');
+    } finally {
+      setIsUploadingMedia(false);
+    }
+  };
 
   const lastSavedRef = useRef<string>('');
 
@@ -1335,18 +1363,101 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                     </div>
                   )}
 
-                  {selectedNode.type === 'media' && (
+                  {selectedNode.type === 'media' && (() => {
+                    const mediaSource = selectedNode.data.mediaSource || 'url';
+                    return (
                     <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
                       <div>
-                        <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">URL del Archivo</label>
-                        <input
-                          type="text"
-                          value={selectedNode.data.mediaUrl || ''}
-                          onChange={(e) => updateNodeData({ mediaUrl: e.target.value })}
-                          placeholder="https://ejemplo.com/imagen.jpg"
-                          className="w-full px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none border-2 border-transparent focus:border-accent-500 transition-all font-mono"
-                        />
+                        <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Origen del archivo</label>
+                        <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800/60 rounded-xl">
+                          <button
+                            type="button"
+                            onClick={() => updateNodeData({ mediaSource: 'url' })}
+                            className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-wide transition-all ${mediaSource === 'url' ? 'bg-white dark:bg-slate-700 text-accent-600 dark:text-accent-400 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
+                          >
+                            <Link2 className="w-3.5 h-3.5" /> Enlace
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateNodeData({ mediaSource: 'upload' })}
+                            className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-wide transition-all ${mediaSource === 'upload' ? 'bg-white dark:bg-slate-700 text-accent-600 dark:text-accent-400 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
+                          >
+                            <Upload className="w-3.5 h-3.5" /> Subir archivo
+                          </button>
+                        </div>
                       </div>
+
+                      {mediaSource === 'url' ? (
+                        <div>
+                          <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">URL del Archivo</label>
+                          <input
+                            type="text"
+                            value={selectedNode.data.mediaUrl || ''}
+                            onChange={(e) => updateNodeData({ mediaUrl: e.target.value })}
+                            placeholder="https://ejemplo.com/imagen.jpg o enlace de Google Drive"
+                            className="w-full px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none border-2 border-transparent focus:border-accent-500 transition-all font-mono"
+                          />
+                          <p className="mt-2 text-[9px] font-medium text-slate-400 leading-relaxed">
+                            Acepta enlaces directos y de Google Drive/Docs (se convierten automáticamente a descarga directa).
+                          </p>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Archivo</label>
+                          <input
+                            ref={mediaFileInputRef}
+                            type="file"
+                            accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                            onChange={handleMediaFileSelect}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => mediaFileInputRef.current?.click()}
+                            disabled={isUploadingMedia}
+                            className="w-full flex items-center justify-center gap-2 px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-accent-500 transition-all text-slate-600 dark:text-slate-300 disabled:opacity-60"
+                          >
+                            <Upload className="w-4 h-4" />
+                            {isUploadingMedia ? 'Subiendo...' : 'Seleccionar archivo'}
+                          </button>
+                          {mediaUploadError && (
+                            <p className="mt-2 text-[10px] font-bold text-rose-500">{mediaUploadError}</p>
+                          )}
+                          {selectedNode.data.mediaUrl && !isUploadingMedia && (
+                            <p className="mt-2 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 truncate font-mono" title={selectedNode.data.mediaUrl}>
+                              ✓ {selectedNode.data.fileName || 'Archivo subido'}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Tipo de medio</label>
+                          <Dropdown
+                            value={selectedNode.data.mediaType || 'image'}
+                            onChange={(v) => updateNodeData({ mediaType: v })}
+                            options={[
+                              { value: 'image', label: 'Imagen' },
+                              { value: 'video', label: 'Video' },
+                              { value: 'audio', label: 'Audio' },
+                              { value: 'document', label: 'Documento' },
+                            ]}
+                            placeholder="Seleccionar..."
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Nombre de archivo (opc.)</label>
+                          <input
+                            type="text"
+                            value={selectedNode.data.fileName || ''}
+                            onChange={(e) => updateNodeData({ fileName: e.target.value })}
+                            placeholder="catalogo.pdf"
+                            className="w-full px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none border-2 border-transparent focus:border-accent-500 transition-all"
+                          />
+                        </div>
+                      </div>
+
                       <div>
                         <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Pie de Foto (Opcional)</label>
                         <input
@@ -1356,8 +1467,19 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                           className="w-full px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none"
                         />
                       </div>
+
+                      <label className="flex items-center gap-3 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={!!selectedNode.data.isViewOnce}
+                          onChange={(e) => updateNodeData({ isViewOnce: e.target.checked })}
+                          className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-accent-500"
+                        />
+                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Ver una sola vez (view once)</span>
+                      </label>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {selectedNode.type === 'catalog' && (
                     <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">

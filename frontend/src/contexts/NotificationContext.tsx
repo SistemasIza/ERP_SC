@@ -35,6 +35,7 @@ import {
   requestDesktopPermission,
   DesktopPermission,
 } from '../utils/alerts';
+import { isPushSupported, subscribeToPush, unsubscribeFromPush } from '../utils/push';
 
 // =============================================================================
 // TIPOS E INTERFACES
@@ -141,6 +142,9 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
     setDesktopPermission(permission);
     if (permission === 'granted') {
       setDesktopEnabled(true);
+      // Aprovecha el mismo permiso para registrar la suscripción Web Push
+      // (notificaciones en el celular/PWA aunque la app esté cerrada).
+      void subscribeToPush();
     }
     return permission;
   };
@@ -323,6 +327,24 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
    * Contador de notificaciones no leídas
    */
   const unreadCount = notifications.filter(n => !n.read).length;
+
+  // =============================================================================
+  // SUSCRIPCIÓN WEB PUSH (PWA / celular)
+  // =============================================================================
+
+  /**
+   * Mantiene la suscripción push del dispositivo sincronizada con el toggle de
+   * "Notificación de escritorio": si el permiso está otorgado y las alertas
+   * están activadas, registra la suscripción; si se desactivan, la elimina.
+   */
+  useEffect(() => {
+    if (!user || !isPushSupported()) return;
+    if (desktopEnabled && desktopPermission === 'granted') {
+      void subscribeToPush();
+    } else if (!desktopEnabled && desktopPermission === 'granted') {
+      void unsubscribeFromPush();
+    }
+  }, [user, desktopEnabled, desktopPermission]);
 
   // =============================================================================
   // VERIFICACIÓN AUTOMÁTICA DE MENSAJES

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { MessageSquare, UserCheck, Cpu, Eye, Trash2, UserPlus, User, MoreVertical, UserX, Tag, X } from 'lucide-react';
+import { MessageSquare, UserCheck, Cpu, Eye, Trash2, UserPlus, User, MoreVertical, UserX, Tag, X, ContactRound } from 'lucide-react';
 import { Loader } from '../../../components/ui/Loader';
 import { FaWhatsapp, FaTelegram, FaInstagram, FaFacebookMessenger } from 'react-icons/fa';
 import { SiTiktok } from 'react-icons/si';
@@ -21,6 +21,7 @@ import { Modal } from '../../../components/ui/Modal';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { TableCard } from '../../../components/ui/TableCard';
 import { useNotifications } from '../../../contexts/NotificationContext';
+import { ClientProfileModal } from '../components/ClientProfileModal';
 
 type SortField = 'phoneNumber' | 'firstInteraction' | 'lastInteraction' | 'totalMessages' | 'attendedBy' | 'usageTime';
 type SortOrder = 'asc' | 'desc';
@@ -30,13 +31,13 @@ const MAX_TAG_LENGTH = 24;
 
 // Las etiquetas se guardan en contacts.custom_attributes.tags; el API las
 // expone también como `tags` de nivel superior.
-const getUserTags = (user: any): string[] => {
+export const getUserTags = (user: any): string[] => {
   const raw = Array.isArray(user?.tags) ? user.tags : user?.custom_attributes?.tags;
   return Array.isArray(raw) ? raw.filter((tag: any) => typeof tag === 'string' && tag.trim()) : [];
 };
 
 // Extrae el teléfono real del cliente (algunos contactos guardan un ID en phone_number).
-const getClientRealPhone = (user: any): string => {
+export const getClientRealPhone = (user: any): string => {
   let phone = user?.phone_number;
   if (!phone || String(phone).length > 15) {
     const attrs = user?.custom_attributes || {};
@@ -49,11 +50,13 @@ const getClientRealPhone = (user: any): string => {
 // Dropdown de 3 Puntos para las acciones del cliente
 const ClientActionsDropdown = ({
   onViewChat,
+  onViewProfile,
   onAssignAgent,
   onEdit,
   onDelete,
 }: {
   onViewChat: () => void;
+  onViewProfile: () => void;
   onAssignAgent: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -112,6 +115,15 @@ const ClientActionsDropdown = ({
           style={{ position: 'fixed', top: pos.top, left: Math.max(10, pos.left), zIndex: 9999 }}
           className="w-48 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl shadow-black/20 py-1.5 animate-in fade-in duration-100 space-y-0.5"
         >
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setOpen(false); onViewProfile(); }}
+            className="w-full px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-2"
+          >
+            <ContactRound className="w-3.5 h-3.5 text-accent-500" />
+            <span>Ver Perfil 360</span>
+          </button>
+
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setOpen(false); onViewChat(); }}
@@ -195,6 +207,9 @@ export const Clients = () => {
   const [assignModalUser, setAssignModalUser] = useState<any>(null);
   const [selectedAgentForAssign, setSelectedAgentForAssign] = useState('');
   const [assigningAgent, setAssigningAgent] = useState(false);
+
+  // Perfil 360 del cliente
+  const [profileUser, setProfileUser] = useState<any>(null);
 
   const itemsPerPage = 8;
 
@@ -737,6 +752,7 @@ export const Clients = () => {
                   element: (
                     <ClientActionsDropdown
                       onViewChat={() => { void openChatForClient(user); }}
+                      onViewProfile={() => setProfileUser(user)}
                       onAssignAgent={() => {
                         setSelectedAgentForAssign(user.assigned_to || user.assigned_agent?.id || '');
                         setAssignModalUser(user);
@@ -790,14 +806,19 @@ export const Clients = () => {
                                 {(user.profile_name || realPhone || '?').charAt(0).toUpperCase()}
                               </span>
                             </div>
-                            <div>
-                              <p className="font-bold text-slate-900 dark:text-white text-sm leading-tight">
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); setProfileUser(user); }}
+                              className="text-left"
+                              title="Ver perfil 360"
+                            >
+                              <p className="font-bold text-slate-900 dark:text-white text-sm leading-tight group-hover:text-accent-500 transition-colors">
                                 {user.profile_name || 'Sin nombre'}
                               </p>
                               <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
                                 {prefix && <span className="text-accent-500 font-bold">{prefix} </span>}{number || realPhone}
                               </p>
-                            </div>
+                            </button>
                           </div>
                           {channel && (
                             <div className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold uppercase border ${getChannelColor(channel)}`}>
@@ -907,6 +928,13 @@ export const Clients = () => {
         message={`¿Eliminar los ${selectedIds.size} clientes seleccionados y sus chats?`}
         confirmText={`Eliminar (${selectedIds.size})`}
         variant="danger"
+      />
+
+      <ClientProfileModal
+        open={!!profileUser}
+        user={profileUser}
+        onClose={() => setProfileUser(null)}
+        onSaved={fetchClients}
       />
 
       <Modal

@@ -70,6 +70,10 @@ router.get('/', async (req, res) => {
     if (conversationId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(conversationId)) {
       return res.json([]);
     }
+    const contactId = String(req.query.contactId || '');
+    if (contactId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(contactId)) {
+      return res.json([]);
+    }
     const filterStatus = String(req.query.status || 'all');
     const filterChannel = req.query.channel ? normalizeConversationChannel(String(req.query.channel)) : '';
     const includeSummary = req.query.summary === '1';
@@ -110,6 +114,7 @@ router.get('/', async (req, res) => {
         .limit(1, { referencedTable: 'replied' });
 
       if (conversationId) query = query.eq('id', conversationId);
+      if (contactId) query = query.eq('contact_id', contactId);
       if (filterStatus === 'not_replied') query = query.is('replied.id', null);
       if (filterStatus === 'unread') {
         query = query

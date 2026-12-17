@@ -44,6 +44,7 @@ import campaignRoutes from './modules/campaigns/campaigns.routes';
 import reminderRoutes from './modules/reminders/reminders.routes';
 import messageTemplateRoutes from './modules/templates/messageTemplates.routes';
 import auditRoutes from './modules/audit/audit.routes';
+import pushRoutes from './modules/system/push.routes';
 
 import { securityHeaders, globalRateLimit, apiRateLimit, authRateLimit, webhookRateLimit } from './security/middleware/security.middleware';
 
@@ -349,6 +350,7 @@ app.use('/api/campaigns', campaignRoutes);
 app.use('/api/reminders', reminderRoutes);
 app.use('/api/message-templates', messageTemplateRoutes);
 app.use('/api/audit-logs', auditRoutes);
+app.use('/api/push', pushRoutes);
 
 // Middleware to record metrics for all successful responses
 app.use((req: Request, res: Response, next: NextFunction) => {

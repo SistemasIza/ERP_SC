@@ -4,6 +4,7 @@ import axios from 'axios';
 import { executeRAGNode } from '../../../../automation/nodes/knowledge/rag.node';
 import { publishMessageChange } from '../../../chat/messageEvents';
 import { insertMessage } from '../../../../core/utils/messageInsert';
+import { resolveFlowMediaUrl } from '../../../system/mediaService';
 
 const PHONE_VAR_KEYWORDS = ['telefono', 'phone', 'celular'];
 
@@ -427,15 +428,19 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
         const type = node.data?.mediaType || 'image';
         
         if (url) {
-          console.log(`[Flow Engine] Sending media (${type}): ${url}`);
-          const res = await waService.sendMediaMessage(senderPhone, url, { 
+          // Resuelve enlaces externos (Google Drive, etc.) a una URL pública
+          // directa re-hospedada en chat-media para que Cloud API y Baileys
+          // puedan descargar el adjunto.
+          const sendUrl = await resolveFlowMediaUrl(url, organizationConfig.organizationId);
+          console.log(`[Flow Engine] Sending media (${type}): ${sendUrl}`);
+          const res = await waService.sendMediaMessage(senderPhone, sendUrl, {
             jid: contactJid,
             caption: caption,
             type: type,
             fileName: node.data?.fileName,
             viewOnce: !!node.data?.isViewOnce
           });
-          await saveOutgoingMessage('media', { url, caption, type, fileName: node.data?.fileName, viewOnce: !!node.data?.isViewOnce }, res);
+          await saveOutgoingMessage('media', { url: sendUrl, caption, type, fileName: node.data?.fileName, viewOnce: !!node.data?.isViewOnce }, res);
         }
       } else if (node.type === 'capture' || node.type === 'capture_phone') {
         const question = node.data?.question || (node.type === 'capture_phone' ? 'Por favor, ingresa tu número de celular:' : '?');

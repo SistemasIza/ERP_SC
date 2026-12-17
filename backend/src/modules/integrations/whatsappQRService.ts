@@ -11,6 +11,7 @@ import fs from 'fs';
 import { supabase } from '../../core/config/supabase';
 import { handleIncomingMessage } from '../bots/engine/flow-core';
 import { graphemeLength, sliceGraphemes } from '../../core/utils/text';
+import { notifyNewInboundMessage } from '../system/pushService';
 
 class WhatsAppQRService {
   private socket: any = null;
@@ -321,6 +322,13 @@ class WhatsAppQRService {
       } else {
         console.log(`[QR Service] ✅ Mensaje guardado exitosamente`);
       }
+
+      notifyNewInboundMessage(
+        this.organizationId || undefined,
+        contact?.profile_name || msg.pushName,
+        senderPhone,
+        text || `[${formattedMessage.type}]`
+      );
 
       const organizationConfig = {
         organizationId: this.organizationId || undefined,

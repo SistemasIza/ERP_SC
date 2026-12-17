@@ -5,6 +5,7 @@ import { supabase } from '../../core/config/supabase';
 import WhatsAppService from '../integrations/whatsappService';
 import { persistCloudMediaMessage, buildLocationContent, isMediaMessageType } from './mediaService';
 import { publishMessageChange } from '../chat/messageEvents';
+import { notifyNewInboundMessage } from './pushService';
 
 // Se desactiva sola si la migracion de wamid no esta aplicada en reminder_contacts.
 let reminderDeliveryColumnsAvailable: boolean | null = null;
@@ -480,6 +481,13 @@ async function processIncomingMessage(message: any, changeValue: any) {
       conversationId: conversation.id,
       messageId: savedMessage?.id || message.id,
     });
+
+    notifyNewInboundMessage(
+      organization.id,
+      contact?.profile_name || profileName,
+      senderPhone,
+      message.text?.body || `[${messageType}]`
+    );
 
     // Process bot flow
     const organizationConfig = {
