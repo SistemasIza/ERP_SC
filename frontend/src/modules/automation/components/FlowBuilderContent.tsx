@@ -55,7 +55,7 @@ import {
   HiMiniStar,
   HiMiniCheckCircle
 } from "react-icons/hi2";
-import { saveFlows, getActiveConnectionsForFlow, uploadFlowMedia } from '../../../services/api';
+import { saveFlows, getActiveConnectionsForFlow, uploadFlowMedia, getAIProviders, getKnowledgeBases } from '../../../services/api';
 import { Loader } from '../../../components/ui/Loader';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { BOT_CATEGORIES } from '../categories';
@@ -159,6 +159,8 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
+  const [configuredAIProviders, setConfiguredAIProviders] = useState<string[]>([]);
+  const [knowledgeBases, setKnowledgeBases] = useState<any[]>([]);
   const mediaFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -169,6 +171,26 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
         .catch(err => console.error('Error fetching active connections:', err));
     }
   }, [flowData.id, flowData._id]);
+
+  // Cargar proveedores IA configurados cuando se edita un nodo LLM
+  useEffect(() => {
+    if (selectedNode?.type !== 'llm') return;
+    getAIProviders()
+      .then((list: any[]) => {
+        if (Array.isArray(list)) {
+          setConfiguredAIProviders(list.filter(p => p.configured).map(p => p.provider));
+        }
+      })
+      .catch(() => setConfiguredAIProviders([]));
+  }, [selectedNode?.type]);
+
+  // Cargar bases de conocimiento cuando se edita un nodo RAG
+  useEffect(() => {
+    if (selectedNode?.type !== 'knowledge_retrieval') return;
+    getKnowledgeBases()
+      .then((list: any[]) => { if (Array.isArray(list)) setKnowledgeBases(list); })
+      .catch(() => setKnowledgeBases([]));
+  }, [selectedNode?.type]);
 
   const incomingEdges = useMemo(() =>
     edges.filter(e => e.target === selectedNodeId && nodes.some(n => n.id === e.source)),
@@ -1903,16 +1925,52 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                       <div>
                         <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Proveedor</label>
                         <div className="grid grid-cols-2 gap-2">
-                          {['openai', 'anthropic'].map((p) => (
-                            <button key={p} onClick={() => updateNodeData({ provider: p })}
-                              className={`py-3 px-4 rounded-sm text-[10px] font-black transition-all border ${(selectedNode.data.provider || '') === p
-                                ? 'bg-violet-500 text-white border-violet-500 shadow-md'
-                                : 'bg-slate-50 dark:bg-slate-800 text-slate-400 border-slate-100 dark:border-slate-700'
-                                }`}>
-                              {p === 'openai' ? 'OpenAI' : 'Anthropic'}
-                            </button>
-                          ))}
+                          {[
+                            { id: 'openai', label: 'OpenAI' },
+                            { id: 'deepseek', label: 'DeepSeek' },
+                            { id: 'gemini', label: 'Gemini' },
+                            { id: 'anthropic', label: 'Anthropic' },
+                          ].map((p) => {
+                            const configured = configuredAIProviders.includes(p.id);
+                            return (
+                              <button key={p.id} onClick={() => updateNodeData({ provider: p.id, model: '' })}
+                                className={`py-3 px-4 rounded-sm text-[10px] font-black transition-all border flex items-center justify-center gap-1.5 ${(selectedNode.data.provider || '') === p.id
+                                  ? 'bg-violet-500 text-white border-violet-500 shadow-md'
+                                  : 'bg-slate-50 dark:bg-slate-800 text-slate-400 border-slate-100 dark:border-slate-700'
+                                  }`}>
+                                {p.label}
+                                {configured
+                                  ? <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="API key configurada" />
+                                  : <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Sin API key configurada" />}
+                              </button>
+                            );
+                          })}
                         </div>
+                        {(() => {
+                          const prov = selectedNode.data.provider;
+                          if (!prov) return null;
+                          if (configuredAIProviders.length === 0) {
+                            return (
+                              <div className="mt-3 bg-amber-50 dark:bg-amber-500/10 p-3 rounded-xl border border-amber-200 dark:border-amber-500/20 flex items-start gap-2">
+                                <BadgeInfo className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                                <p className="text-[9px] font-bold text-amber-700 dark:text-amber-400 uppercase leading-tight">
+                                  No hay proveedores IA configurados. Ve a Configuración → Proveedores IA y agrega la API key de {prov === 'deepseek' ? 'DeepSeek' : prov === 'gemini' ? 'Gemini' : prov === 'anthropic' ? 'Anthropic' : 'OpenAI'}.
+                                </p>
+                              </div>
+                            );
+                          }
+                          if (!configuredAIProviders.includes(prov)) {
+                            return (
+                              <div className="mt-3 bg-amber-50 dark:bg-amber-500/10 p-3 rounded-xl border border-amber-200 dark:border-amber-500/20 flex items-start gap-2">
+                                <BadgeInfo className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                                <p className="text-[9px] font-bold text-amber-700 dark:text-amber-400 uppercase leading-tight">
+                                  "{prov}" no tiene API key configurada — el bot usará otro proveedor activo o enviará el mensaje de respaldo.
+                                </p>
+                              </div>
+                            );
+                          }
+                          return null;
+                        })()}
                       </div>
 
                       {(selectedNode.data.provider) && (
@@ -1928,6 +1986,19 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                                   <option value="gpt-4o">GPT-4o</option>
                                   <option value="gpt-4o-mini">GPT-4o Mini</option>
                                   <option value="gpt-3.5-turbo">GPT-3.5 Turbo</option>
+                                </>
+                              ) : selectedNode.data.provider === 'deepseek' ? (
+                                <>
+                                  <option value="deepseek-chat">DeepSeek Chat</option>
+                                  <option value="deepseek-reasoner">DeepSeek Reasoner</option>
+                                </>
+                              ) : selectedNode.data.provider === 'gemini' ? (
+                                <>
+                                  <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
+                                  <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option>
+                                  <option value="gemini-3-flash-preview">Gemini 3 Flash</option>
+                                  <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite</option>
                                 </>
                               ) : (
                                 <>
@@ -1957,11 +2028,39 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                           </div>
 
                           <div>
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Temperatura: {selectedNode.data.temperature || 0.7}</label>
-                            <input type="range" min="0" max="2" step="0.1"
+                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Temperatura: {selectedNode.data.temperature ?? 0.7}</label>
+                            <input type="range" min="0" max="2" step="0.05"
                               value={selectedNode.data.temperature ?? 0.7}
                               onChange={(e) => updateNodeData({ temperature: parseFloat(e.target.value) })}
                               className="w-full accent-violet-500" />
+                            <p className="text-[8px] text-slate-400 mt-2 font-medium">0.2 = respuestas precisas (recomendado con base de conocimiento) · 0.7+ = más creativas</p>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Max Tokens: {selectedNode.data.maxTokens || 800}</label>
+                            <input type="range" min="100" max="2000" step="50"
+                              value={selectedNode.data.maxTokens ?? 800}
+                              onChange={(e) => updateNodeData({ maxTokens: parseInt(e.target.value) })}
+                              className="w-full accent-violet-500" />
+                            <p className="text-[8px] text-slate-400 mt-2 font-medium">Límite de longitud de la respuesta. 300-400 para respuestas breves de WhatsApp.</p>
+                          </div>
+
+                          <div className="bg-violet-50 dark:bg-violet-500/5 p-4 rounded-xl border border-violet-100 dark:border-violet-500/10">
+                            <p className="text-[9px] font-black text-violet-700 dark:text-violet-300 uppercase tracking-widest mb-2">Variables disponibles</p>
+                            <p className="text-[9px] font-bold text-violet-600/80 dark:text-violet-400/80 leading-relaxed">
+                              {'{{message}}'} texto del cliente · {'{{nombre}}'} · {'{{telefono}}'} · {'{{rag_context}}'} contexto de la base de conocimiento · {'{{ai_response}}'} respuesta anterior de la IA · variables capturadas por otros nodos
+                            </p>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-2 block">Mensaje de respaldo</label>
+                            <textarea
+                              value={selectedNode.data.fallbackMessage || ''}
+                              onChange={(e) => updateNodeData({ fallbackMessage: e.target.value })}
+                              placeholder="Se envía si el proveedor IA no está configurado o falla. Ej: Un momento, ya te atiende un asesor."
+                              className="w-full p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl text-xs outline-none border-2 border-transparent focus:border-amber-500 transition-all min-h-[70px]"
+                            />
+                            <p className="text-[8px] text-slate-400 mt-2 font-medium">Se usa cuando no hay API key configurada o el LLM no responde.</p>
                           </div>
 
                           {/* Auto-Handoff Section */}
@@ -2029,12 +2128,24 @@ export const FlowBuilderContent = ({ flowData, onBack }: FlowBuilderContentProps
                       </div>
 
                       <div>
-                        <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">ID de Knowledge Base</label>
-                        <input type="text" value={selectedNode.data.knowledgeBaseId || ''}
-                          onChange={(e) => updateNodeData({ knowledgeBaseId: e.target.value, knowledgeBaseName: e.target.value })}
-                          placeholder="kb-xyz..."
-                          className="w-full px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none border-2 border-transparent focus:border-teal-500 transition-all" />
-                        <p className="text-[8px] text-slate-400 mt-2 font-medium">Configura las KBs en Ajustes &gt; Knowledge Bases</p>
+                        <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-4 block">Base de Conocimiento</label>
+                        <select
+                          value={selectedNode.data.knowledgeBaseId || ''}
+                          onChange={(e) => {
+                            const kb = knowledgeBases.find(k => k.id === e.target.value);
+                            updateNodeData({ knowledgeBaseId: e.target.value, knowledgeBaseName: kb?.name || '' });
+                          }}
+                          className="w-full px-5 py-4 bg-slate-50 dark:bg-slate-800/50 rounded-sm text-xs font-bold outline-none border-2 border-transparent focus:border-teal-500 transition-all">
+                          <option value="">Automática (base por defecto)</option>
+                          {knowledgeBases.map(kb => (
+                            <option key={kb.id} value={kb.id}>{kb.name} ({kb.documentCount || 0} docs)</option>
+                          ))}
+                        </select>
+                        {knowledgeBases.length === 0 && (
+                          <p className="text-[8px] text-amber-500 mt-2 font-medium">
+                            No hay bases creadas — ve a IA &amp; Automatización → Bases de Conocimiento
+                          </p>
+                        )}
                       </div>
 
                       <div>

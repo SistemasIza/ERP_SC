@@ -76,6 +76,9 @@ const WhatsAppTemplates = lazy(() => import('./modules/inbox/pages/WhatsAppTempl
 const Cotizaciones = lazy(() => import('./modules/crm/pages/Cotizaciones').then(module => ({ default: module.Cotizaciones })));
 const Campaigns = lazy(() => import('./modules/campaigns/pages/Campaigns').then(module => ({ default: module.Campaigns })));
 const Reminders = lazy(() => import('./modules/reminders/pages/Reminders').then(module => ({ default: module.Reminders })));
+const ItvBoards = lazy(() => import('./modules/dashboard/pages/ItvBoards').then(module => ({ default: module.default })));
+const ItvPublicValidation = lazy(() => import('./modules/dashboard/pages/ItvPublicValidation').then(module => ({ default: module.default })));
+const Intelligence = lazy(() => import('./modules/intelligence/pages/Intelligence').then(module => ({ default: module.default })));
 
 // Rutas permitidas por rol (prefijos de segmento). '*' = acceso total.
 const ROLE_ALLOWED_PREFIXES: Record<string, string[]> = {
@@ -84,6 +87,11 @@ const ROLE_ALLOWED_PREFIXES: Record<string, string[]> = {
   empresa: ['*'],
   staff: ['/', '/conversations', '/clients', '/leads', '/support', '/agents', '/knowledge-base', '/notifications'],
   agent: ['/conversations', '/clients', '/knowledge-base'],
+  gerencia: ['/', '/intelligence', '/clients', '/leads', '/reports', '/analytics', '/campaigns', '/promotions', '/reminders', '/citv', '/audit-logs', '/roles-permissions'],
+  comercial: ['/intelligence', '/clients', '/leads', '/campaigns', '/promotions', '/reminders', '/citv', '/conversations'],
+  contabilidad: ['/', '/intelligence', '/reports', '/analytics', '/audit-logs', '/billing'],
+  supervisor_sede: ['/', '/intelligence', '/clients', '/citv', '/conversations'],
+  auditor: ['/intelligence', '/audit-logs', '/reports', '/analytics'],
 };
 
 const ROLE_FALLBACK: Record<string, string> = {
@@ -92,6 +100,11 @@ const ROLE_FALLBACK: Record<string, string> = {
   admin: '/',
   empresa: '/',
   super_admin: '/superadmin/companies',
+  gerencia: '/',
+  comercial: '/intelligence',
+  contabilidad: '/intelligence',
+  supervisor_sede: '/intelligence',
+  auditor: '/intelligence',
 };
 
 const hasRouteAccess = (role: string, pathname: string): boolean => {
@@ -136,6 +149,7 @@ function AppContent() {
       <Route path="/login" element={<Suspense fallback={<PageLoader sectionName="Inicio de Sesión" isInitial />}>{!user ? <Login /> : <Navigate to="/" />}</Suspense>} />
       <Route path="/register" element={<Suspense fallback={<PageLoader sectionName="Registro" isInitial />}>{!user ? <Register /> : <Navigate to="/" />}</Suspense>} />
       <Route path="/recover-password" element={<Suspense fallback={<PageLoader sectionName="Recuperar Contraseña" isInitial />}><RecoverPassword /></Suspense>} />
+      <Route path="/validar-citv/:token" element={<Suspense fallback={<PageLoader sectionName="Validación CITV" isInitial />}><ItvPublicValidation /></Suspense>} />
       <Route path="/" element={<Suspense fallback={<PageLoader sectionName="Dashboard" />}><ProtectedRoute><Layout><Dashboard /></Layout></ProtectedRoute></Suspense>} />
       <Route path="/clients" element={<Suspense fallback={<PageLoader sectionName="Clientes" />}><ProtectedRoute><Layout><Users /></Layout></ProtectedRoute></Suspense>} />
       <Route path="/conversations" element={<Suspense fallback={<PageLoader sectionName="Conversaciones" />}><ProtectedRoute><Layout fullWidth noPadding><Conversations /></Layout></ProtectedRoute></Suspense>} />
@@ -166,6 +180,8 @@ function AppContent() {
       <Route path="/promotions" element={<Suspense fallback={<PageLoader sectionName="Promociones" />}><ProtectedRoute><Layout><Promotions /></Layout></ProtectedRoute></Suspense>} />
       <Route path="/campaigns" element={<Suspense fallback={<PageLoader sectionName="Campañas" />}><ProtectedRoute><Layout><Campaigns /></Layout></ProtectedRoute></Suspense>} />
       <Route path="/reminders" element={<Suspense fallback={<PageLoader sectionName="Recordatorios" />}><ProtectedRoute><Layout><Reminders /></Layout></ProtectedRoute></Suspense>} />
+      <Route path="/citv" element={<Suspense fallback={<PageLoader sectionName="Tableros CITV" />}><ProtectedRoute><Layout><ItvBoards /></Layout></ProtectedRoute></Suspense>} />
+      <Route path="/intelligence" element={<Suspense fallback={<PageLoader sectionName="Inteligencia Comercial" />}><ProtectedRoute><Layout><Intelligence /></Layout></ProtectedRoute></Suspense>} />
       <Route path="/cotizaciones" element={<Suspense fallback={<PageLoader sectionName="Cotizaciones" />}><ProtectedRoute><Layout><Cotizaciones /></Layout></ProtectedRoute></Suspense>} />
       
       {/* New modules - Automatización */}

@@ -1,3 +1,4 @@
+import { createProviderInstance } from './providerFactory';
 /**
  * AI Service
  * Main service for AI/LLM operations
@@ -5,8 +6,6 @@
 
 import { LLMProvider, LLMRequest, LLMResponse, LLMStreamChunk, LLMConfig, AIConversation, AIUsage, AIContext } from './types/ai.types';
 import { LLMProviderInterface } from './providers/base-provider.interface';
-import { OpenAIProvider } from './providers/openai.provider';
-import { AnthropicProvider } from './providers/anthropic.provider';
 import { EventEmitter } from 'events';
 
 export class AIService extends EventEmitter {
@@ -225,14 +224,7 @@ export class AIService extends EventEmitter {
    * Create a provider instance based on config
    */
   private createProvider(config: LLMConfig): LLMProviderInterface {
-    switch (config.provider) {
-      case 'openai':
-        return new OpenAIProvider(config);
-      case 'anthropic':
-        return new AnthropicProvider(config);
-      default:
-        throw new Error(`Unsupported provider: ${config.provider}`);
-    }
+    return createProviderInstance(config.provider, config);
   }
 
   /**

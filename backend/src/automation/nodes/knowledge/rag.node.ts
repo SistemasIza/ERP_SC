@@ -38,6 +38,7 @@ export async function executeRAGNode(
   input: RAGNodeInput
 ): Promise<RAGNodeOutput> {
   try {
+    if (!input.organizationId) throw new Error('Organization ID requerido');
     // Determine which knowledge base to use
     let knowledgeBaseId = config.knowledgeBaseId;
 
@@ -57,6 +58,17 @@ export async function executeRAGNode(
       }
     }
 
+    // Último fallback: primera KB de la organización
+    if (!knowledgeBaseId && input.organizationId) {
+      const { data: anyKb } = await supabase
+        .from('knowledge_bases')
+        .select('id')
+        .eq('organization_id', input.organizationId)
+        .limit(1)
+        .maybeSingle();
+      knowledgeBaseId = anyKb?.id;
+    }
+
     if (!knowledgeBaseId) {
       throw new Error('No knowledge base configured for RAG node');
     }
@@ -64,9 +76,10 @@ export async function executeRAGNode(
     // Perform RAG query
     const ragResponse = await knowledgeService.ragQuery({
       knowledgeBaseId,
+      organizationId: input.organizationId,
       query: input.query,
-      topK: config.topK || 5,
-      minSimilarity: config.minSimilarity || 0.7,
+      topK: config.topK ?? 5,
+      minSimilarity: config.minSimilarity ?? 0.7,
       conversationId: input.conversationId,
       metadata: {
         tenantId: input.organizationId,

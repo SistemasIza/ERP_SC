@@ -3,7 +3,7 @@
  * Type definitions for AI/LLM integration
  */
 
-export type LLMProvider = 'openai' | 'anthropic' | 'cohere' | 'custom';
+export type LLMProvider = 'openai' | 'anthropic' | 'cohere' | 'custom' | 'deepseek' | 'gemini';
 
 export type LLMModel = string;
 

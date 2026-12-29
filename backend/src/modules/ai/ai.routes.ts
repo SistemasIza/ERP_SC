@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../../core/config/supabase';
+import { createProviderInstance } from '../../ai/providerFactory';
 
 const router = Router();
 
@@ -53,7 +54,23 @@ router.post('/providers', async (req: Request, res: Response) => {
     if (!orgId) return res.status(401).json({ error: 'Organization ID requerido' });
 
     const { provider, apiKey, model, baseUrl, tenantId } = req.body || {};
-    if (!provider || !apiKey) {
+    if (!provider) {
+      return res.status(400).json({ error: 'provider es requerido' });
+    }
+
+    // Si la key llega enmascarada (sk-...xxxx) es porque el frontend no la
+    // modificó: se conserva la key real ya guardada.
+    let resolvedKey = apiKey;
+    if (!resolvedKey || String(resolvedKey).includes('...')) {
+      const { data: existing } = await supabase
+        .from('ai_provider_configs')
+        .select('api_key')
+        .eq('organization_id', orgId)
+        .eq('provider', provider)
+        .maybeSingle();
+      resolvedKey = existing?.api_key;
+    }
+    if (!resolvedKey) {
       return res.status(400).json({ error: 'provider y apiKey son requeridos' });
     }
 
@@ -63,7 +80,7 @@ router.post('/providers', async (req: Request, res: Response) => {
         {
           organization_id: orgId,
           provider,
-          api_key: apiKey,
+          api_key: resolvedKey,
           default_model: model || 'gpt-4o',
           base_url: baseUrl || null,
           is_active: true,
@@ -119,8 +136,8 @@ router.delete('/providers/:provider', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/ai/providers/:tenantId/:provider/test
-router.post('/providers/:tenantId/:provider/test', async (req: Request, res: Response) => {
+// POST /api/ai/providers/:provider/test - prueba real contra el proveedor
+router.post('/providers/:provider/test', async (req: Request, res: Response) => {
   try {
     const orgId = (req as any).organizationId;
     if (!orgId) return res.status(401).json({ error: 'Organization ID requerido' });
@@ -131,21 +148,42 @@ router.post('/providers/:tenantId/:provider/test', async (req: Request, res: Res
       .select('*')
       .eq('organization_id', orgId)
       .eq('provider', provider)
-      .single();
+      .eq('is_active', true)
+      .maybeSingle();
 
     if (error || !data) {
       return res.status(404).json({ error: 'Proveedor no configurado' });
     }
 
+    const instance = createProviderInstance(data.provider, {
+      provider: data.provider,
+      apiKey: data.api_key,
+      defaultModel: data.default_model,
+      baseUrl: data.base_url || undefined,
+      maxRetries: 1,
+      timeout: 20000,
+    });
+
+    const response = await instance.generateCompletion({
+      provider: data.provider,
+      model: data.default_model,
+      messages: [{ role: 'user', content: 'Responde únicamente con la palabra: OK' }],
+      maxTokens: 10,
+      temperature: 0,
+    });
+
     res.json({
       success: true,
-      message: 'Conexión exitosa. Modelo responde correctamente.',
+      message: `Conexión exitosa. El modelo respondió: "${(response.content || '').trim().slice(0, 50)}"`,
       provider,
       model: data.default_model,
     });
-  } catch (err) {
+  } catch (err: any) {
     console.error('Error testing AI provider:', err);
-    res.status(500).json({ error: 'Failed to test AI provider' });
+    res.status(502).json({
+      error: 'Failed to test AI provider',
+      message: err?.message || 'Error de conexión con el proveedor',
+    });
   }
 });
 

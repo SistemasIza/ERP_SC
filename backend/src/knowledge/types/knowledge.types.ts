@@ -9,6 +9,7 @@ export interface KnowledgeBase {
   name: string;
   description?: string;
   embeddingModel: string;
+  embeddingProvider?: string;
   chunkSize: number;
   chunkOverlap: number;
   isActive: boolean;
@@ -27,7 +28,7 @@ export interface KnowledgeDocument {
   fileName?: string;
   fileSize?: number;
   metadata: Record<string, any>;
-  status: 'processing' | 'completed' | 'failed';
+  status: 'processing' | 'ready' | 'error';
   errorMessage?: string;
   chunkCount: number;
   createdAt: Date;
@@ -96,6 +97,7 @@ export interface SearchResult {
 }
 
 export interface RAGQueryOptions {
+  organizationId: string;
   knowledgeBaseId: string;
   query: string;
   topK?: number;

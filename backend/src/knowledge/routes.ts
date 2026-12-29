@@ -257,6 +257,7 @@ router.post('/documents/:id/reprocess', verifyOrganizationAccess, async (req: Re
 router.post('/search', verifyOrganizationAccess, async (req: Request, res: Response) => {
   try {
     const results = await knowledgeService.search({
+      organizationId: req.organizationId || '',
       knowledgeBaseId: req.body.knowledgeBaseId,
       query: req.body.query,
       topK: req.body.topK,
@@ -280,6 +281,7 @@ router.post('/search', verifyOrganizationAccess, async (req: Request, res: Respo
 router.post('/rag', verifyOrganizationAccess, async (req: Request, res: Response) => {
   try {
     const response = await knowledgeService.ragQuery({
+      organizationId: req.organizationId || '',
       knowledgeBaseId: req.body.knowledgeBaseId,
       query: req.body.query,
       topK: req.body.topK,

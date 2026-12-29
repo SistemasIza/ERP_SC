@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { MessageSquare, UserCheck, Cpu, Eye, Trash2, UserPlus, User, MoreVertical, UserX, Tag, X, ContactRound } from 'lucide-react';
+import { MessageSquare, UserCheck, Cpu, Eye, Trash2, UserPlus, User, MoreVertical, UserX, Tag, X, ContactRound, Building2, ClipboardCheck, Users, MapPin } from 'lucide-react';
 import { Loader } from '../../../components/ui/Loader';
 import { FaWhatsapp, FaTelegram, FaInstagram, FaFacebookMessenger } from 'react-icons/fa';
 import { SiTiktok } from 'react-icons/si';
 import { Mail } from 'lucide-react';
-import { getContacts, deleteUser, deleteUsersBulk, createCrmClient, updateCrmClient, getSystemUsers, assignAgentToConversation, findConversationByPhone } from '../../../services/api';
+import { getContacts, deleteUser, deleteUsersBulk, createCrmClient, updateCrmClient, getSystemUsers, assignAgentToConversation, findConversationByPhone, getSedes, createSede, updateSede, deleteSede, type Sede } from '../../../services/api';
 import { formatPhoneNumber } from '../../../utils/phone';
 import { PageHeader } from '../../../components/layout/PageHeader';
 import { HeaderButton } from '../../../components/ui/HeaderButton';
@@ -211,12 +211,62 @@ export const Clients = () => {
   // Perfil 360 del cliente
   const [profileUser, setProfileUser] = useState<any>(null);
 
+  // Tabs: Clientes / Tableros CITV / Sedes
+  const [activeTab, setActiveTab] = useState<'clients' | 'sedes'>('clients');
+  const [sedes, setSedes] = useState<Sede[]>([]);
+  const [filterSede, setFilterSede] = useState('all');
+  const [formSedeId, setFormSedeId] = useState('');
+  const [editingSede, setEditingSede] = useState<Sede | null>(null);
+  const [sedeForm, setSedeForm] = useState({ name: '', code: '', address: '', phone: '' });
+  const [savingSede, setSavingSede] = useState(false);
+
   const itemsPerPage = 8;
 
   useEffect(() => {
     fetchClients();
     fetchAgents();
+    fetchSedes();
   }, []);
+
+  const fetchSedes = () => {
+    getSedes().then(setSedes).catch(() => setSedes([]));
+  };
+
+  const sedeName = (id: string | null | undefined) => sedes.find((s) => s.id === id)?.name || null;
+
+  const resetSedeForm = () => {
+    setEditingSede(null);
+    setSedeForm({ name: '', code: '', address: '', phone: '' });
+  };
+
+  const handleSaveSede = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sedeForm.name.trim()) return;
+    setSavingSede(true);
+    try {
+      if (editingSede) {
+        await updateSede(editingSede.id, sedeForm);
+      } else {
+        await createSede(sedeForm);
+      }
+      resetSedeForm();
+      fetchSedes();
+    } catch (err: any) {
+      addNotification({ type: 'error', title: 'Error', message: err.response?.data?.error || 'No se pudo guardar la sede.' });
+    } finally {
+      setSavingSede(false);
+    }
+  };
+
+  const handleDeleteSede = async (sede: Sede) => {
+    if (!window.confirm(`¿Eliminar la sede "${sede.name}"? Los clientes quedarán sin sede asignada.`)) return;
+    try {
+      await deleteSede(sede.id);
+      fetchSedes();
+    } catch (err: any) {
+      addNotification({ type: 'error', title: 'Error', message: err.response?.data?.error || 'No se pudo eliminar la sede.' });
+    }
+  };
 
   const fetchClients = () => {
     setLoading(true);
@@ -274,6 +324,7 @@ export const Clients = () => {
     setEditingUser(null);
     setEditingTags([]);
     setTagInput('');
+    setFormSedeId('');
     setShowCreateModal(true);
   };
 
@@ -322,10 +373,10 @@ export const Clients = () => {
     setCreating(true);
     try {
       if (editingUser) {
-        await updateCrmClient(editingUser.id, { name, email, phone, company: '', status: editingUser.status || 'lead', source: 'manual', notes: '', tags: editingTags });
+        await updateCrmClient(editingUser.id, { name, email, phone, company: '', status: editingUser.status || 'lead', source: 'manual', notes: '', tags: editingTags, sede_id: formSedeId || null });
         addNotification({ type: 'success', title: 'Cliente actualizado', message: `Se ha actualizado ${name}` });
       } else {
-        await createCrmClient({ name, email, phone, company: '', status: 'lead', source: 'manual', notes: '', tags: editingTags });
+        await createCrmClient({ name, email, phone, company: '', status: 'lead', source: 'manual', notes: '', tags: editingTags, sede_id: formSedeId || null });
         addNotification({ type: 'success', title: 'Cliente creado', message: `Se ha creado ${name}` });
       }
       setShowCreateModal(false);
@@ -345,6 +396,7 @@ export const Clients = () => {
     setEditingUser(user);
     setEditingTags(getUserTags(user));
     setTagInput('');
+    setFormSedeId(user.sede_id || '');
     setShowCreateModal(true);
   };
 
@@ -432,6 +484,9 @@ export const Clients = () => {
     const matchesTag = filterTag === 'all'
       || getUserTags(user).some((tag) => tag.toLowerCase() === filterTag.toLowerCase());
 
+    const matchesSede = filterSede === 'all'
+      || (filterSede === 'none' ? !user.sede_id : user.sede_id === filterSede);
+
     let matchesAgent = true;
     if (filterAgent === 'unassigned') {
       matchesAgent = !user.assigned_to && !user.assigned_agent;
@@ -446,7 +501,7 @@ export const Clients = () => {
       matchesState = user.bot_state !== 'handoff';
     }
 
-    return Boolean(matchesSearch && matchesChannel && matchesAgent && matchesState && matchesTag);
+    return Boolean(matchesSearch && matchesChannel && matchesAgent && matchesState && matchesTag && matchesSede);
   });
 
   const sortedUsers = [...filteredUsers].sort((a, b) => {
@@ -572,6 +627,21 @@ export const Clients = () => {
       }
     },
     {
+      key: 'sede',
+      header: 'Sede',
+      mobilePriority: 'medium',
+      render: (_: any, user: any) => {
+        const name = sedeName(user.sede_id);
+        return name ? (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 text-xs font-bold">
+            <Building2 className="w-3 h-3" /> {name}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-400">Sin sede</span>
+        );
+      }
+    },
+    {
       key: 'attendedBy',
       header: 'Estado',
       mobilePriority: 'high',
@@ -650,13 +720,20 @@ export const Clients = () => {
       }
     },
     {
-      key: 'lastInteraction',
-      header: 'Última interacción',
+      key: 'plate',
+      header: 'Placa',
       mobilePriority: 'medium',
-      render: (_: any, user: any) => (
-        <span className="text-sm text-slate-500 dark:text-slate-400 font-medium">{formatDate(user.last_active_at)}</span>
-      )
-    }
+      render: (_: any, user: any) => {
+        const plate = user.custom_attributes?.plate || '';
+        return plate ? (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 text-xs font-bold">
+            <MapPin className="w-3 h-3" /> {plate}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-400">Sin placa</span>
+        );
+      }
+    },
   ];
 
   return (
@@ -689,225 +766,356 @@ export const Clients = () => {
       />
 
       <PageBody>
-        <TableCard>
-          {/* ── Barra de filtros unificada ── */}
-          <div className="flex flex-col sm:flex-row gap-3 mb-4">
-            <SearchBar
-              placeholder="Buscar por número, nombre, etiqueta o agente..."
-              value={searchTerm}
-              onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
-            />
-            <div className="flex items-center gap-2 shrink-0">
-              <Dropdown
-                value={filterState}
-                onChange={(v) => { setFilterState(v); setCurrentPage(1); }}
-                options={[
-                  { value: 'all', label: 'Todos los Estados' },
-                  { value: 'human', label: 'Humano (Handoff)' },
-                  { value: 'bot', label: 'Bot (Automático)' },
-                ]}
+        {/* Tabs */}
+        <div className="flex items-center gap-1 mb-2 p-1 rounded-xl bg-slate-100 dark:bg-white/5 w-fit">
+          {([
+            { id: 'clients', label: 'Clientes', icon: Users },
+            { id: 'sedes', label: 'Sedes', icon: Building2 },
+          ] as const).map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${activeTab === tab.id
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-200'
+                  }`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeTab === 'sedes' ? (
+          <TableCard>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              {/* Formulario de sede */}
+              <form onSubmit={handleSaveSede} className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-dark-card p-5 h-fit">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
+                  {editingSede ? 'Editar sede' : 'Nueva sede'}
+                </h3>
+                <p className="text-xs text-slate-500 mb-4">Las sedes se usan para asignar clientes y filtrar los tableros CITV.</p>
+                <div className="space-y-3">
+                  <input
+                    value={sedeForm.name}
+                    onChange={(e) => setSedeForm({ ...sedeForm, name: e.target.value })}
+                    placeholder="Nombre de la sede *"
+                    required
+                    className="w-full px-3 py-2 rounded-lg text-sm border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-800 dark:text-white outline-none focus:border-primary-500"
+                  />
+                  <input
+                    value={sedeForm.code}
+                    onChange={(e) => setSedeForm({ ...sedeForm, code: e.target.value })}
+                    placeholder="Código (ej. SC-LIM-001)"
+                    className="w-full px-3 py-2 rounded-lg text-sm border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-800 dark:text-white outline-none focus:border-primary-500"
+                  />
+                  <input
+                    value={sedeForm.address}
+                    onChange={(e) => setSedeForm({ ...sedeForm, address: e.target.value })}
+                    placeholder="Dirección"
+                    className="w-full px-3 py-2 rounded-lg text-sm border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-800 dark:text-white outline-none focus:border-primary-500"
+                  />
+                  <input
+                    value={sedeForm.phone}
+                    onChange={(e) => setSedeForm({ ...sedeForm, phone: e.target.value })}
+                    placeholder="Teléfono"
+                    className="w-full px-3 py-2 rounded-lg text-sm border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-800 dark:text-white outline-none focus:border-primary-500"
+                  />
+                  <div className="flex gap-2 pt-1">
+                    <button type="submit" disabled={savingSede} className="flex-1 py-2 rounded-lg text-xs font-bold bg-primary-500 text-white hover:bg-primary-600 disabled:opacity-50">
+                      {savingSede ? 'Guardando…' : editingSede ? 'Guardar cambios' : 'Crear sede'}
+                    </button>
+                    {editingSede && (
+                      <button type="button" onClick={resetSedeForm} className="px-3 py-2 rounded-lg text-xs font-bold border border-slate-200 dark:border-white/10 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/5">
+                        Cancelar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </form>
+
+              {/* Lista de sedes */}
+              <div className="lg:col-span-2 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-dark-card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-white/5 text-left text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        <th className="px-5 py-3">Nombre</th>
+                        <th className="px-5 py-3">Código</th>
+                        <th className="px-5 py-3">Dirección</th>
+                        <th className="px-5 py-3">Teléfono</th>
+                        <th className="px-5 py-3 text-right">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                      {sedes.length === 0 ? (
+                        <tr><td colSpan={5} className="px-5 py-10 text-center text-slate-400">No hay sedes registradas.</td></tr>
+                      ) : sedes.map((sede) => (
+                        <tr key={sede.id} className="hover:bg-slate-50/60 dark:hover:bg-white/5">
+                          <td className="px-5 py-3 font-semibold text-slate-800 dark:text-slate-100">{sede.name}</td>
+                          <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{sede.code || '—'}</td>
+                          <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs max-w-[220px] truncate">{sede.address || '—'}</td>
+                          <td className="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{sede.phone || '—'}</td>
+                          <td className="px-5 py-3">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => { setEditingSede(sede); setSedeForm({ name: sede.name, code: sede.code || '', address: sede.address || '', phone: sede.phone || '' }); }}
+                                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-500/10"
+                                title="Editar"
+                              >
+                                <User className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteSede(sede)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:bg-red-500/10 hover:text-red-500"
+                                title="Eliminar"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </TableCard>
+        ) : (
+          <TableCard>
+            {/* ── Barra de filtros unificada ── */}
+            <div className="flex flex-col sm:flex-row gap-3 mb-4">
+              <SearchBar
+                placeholder="Buscar por número, nombre, etiqueta o agente..."
+                value={searchTerm}
+                onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
               />
-              <Dropdown
-                value={filterChannel}
-                onChange={(v) => { setFilterChannel(v); setCurrentPage(1); }}
-                options={[
-                  { value: 'all', label: 'Todos los Canales' },
-                  { value: 'whatsapp', label: 'WhatsApp' },
-                  { value: 'instagram', label: 'Instagram' },
-                  { value: 'tiktok', label: 'TikTok' },
-                  { value: 'telegram', label: 'Telegram' },
-                  { value: 'messenger', label: 'Messenger' },
-                ]}
-              />
-              {allTags.length > 0 && (
+              <div className="flex items-center gap-2 shrink-0">
                 <Dropdown
-                  value={filterTag}
-                  onChange={(v) => { setFilterTag(v); setCurrentPage(1); }}
+                  value={filterState}
+                  onChange={(v) => { setFilterState(v); setCurrentPage(1); }}
                   options={[
-                    { value: 'all', label: 'Todas las etiquetas' },
-                    ...allTags.map((tag) => ({ value: tag, label: tag })),
+                    { value: 'all', label: 'Todos los Estados' },
+                    { value: 'human', label: 'Humano (Handoff)' },
+                    { value: 'bot', label: 'Bot (Automático)' },
                   ]}
                 />
-              )}
-              <ViewToggle value={viewMode} onChange={setViewMode} />
+                <Dropdown
+                  value={filterChannel}
+                  onChange={(v) => { setFilterChannel(v); setCurrentPage(1); }}
+                  options={[
+                    { value: 'all', label: 'Todos los Canales' },
+                    { value: 'whatsapp', label: 'WhatsApp' },
+                    { value: 'instagram', label: 'Instagram' },
+                    { value: 'tiktok', label: 'TikTok' },
+                    { value: 'telegram', label: 'Telegram' },
+                    { value: 'messenger', label: 'Messenger' },
+                  ]}
+                />
+                {allTags.length > 0 && (
+                  <Dropdown
+                    value={filterTag}
+                    onChange={(v) => { setFilterTag(v); setCurrentPage(1); }}
+                    options={[
+                      { value: 'all', label: 'Todas las etiquetas' },
+                      ...allTags.map((tag) => ({ value: tag, label: tag })),
+                    ]}
+                  />
+                )}
+                {sedes.length > 0 && (
+                  <Dropdown
+                    value={filterSede}
+                    onChange={(v) => { setFilterSede(v); setCurrentPage(1); }}
+                    options={[
+                      { value: 'all', label: 'Todas las sedes' },
+                      { value: 'none', label: 'Sin sede' },
+                      ...sedes.map((s) => ({ value: s.id, label: s.name })),
+                    ]}
+                  />
+                )}
+                <ViewToggle value={viewMode} onChange={setViewMode} />
+              </div>
             </div>
-          </div>
 
-          {viewMode === 'table' ? (
-            <ResponsiveList
-              columns={responsiveColumns}
-              data={paginatedUsers}
-              onRowClick={(user) => { void openChatForClient(user); }}
-              onRowSelect={(user) => toggleSelect(user.id, { stopPropagation: () => { } } as any)}
-              selectedIds={selectedIds}
-              getId={(user) => user.id}
-              actions={(user) => [
-                {
-                  icon: <Eye className="w-4 h-4" />,
-                  label: 'Ver Chat',
-                  onClick: (e) => { e.stopPropagation(); void openChatForClient(user); },
-                  tooltip: 'Ver Chat'
-                },
-                {
-                  element: (
-                    <ClientActionsDropdown
-                      onViewChat={() => { void openChatForClient(user); }}
-                      onViewProfile={() => setProfileUser(user)}
-                      onAssignAgent={() => {
-                        setSelectedAgentForAssign(user.assigned_to || user.assigned_agent?.id || '');
-                        setAssignModalUser(user);
-                      }}
-                      onEdit={() => handleEditUser(user)}
-                      onDelete={() => setConfirmDelete({ id: user.id })}
-                    />
-                  )
-                }
-              ]}
-              pagination={{
-                currentPage,
-                totalPages,
-                onPageChange: setCurrentPage
-              }}
-            />
-          ) : (
-            <>
-              {paginatedUsers.length === 0 ? (
-                <div className="text-center py-16 text-slate-400">
-                  <MessageSquare className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                  <p className="font-semibold">Sin clientes</p>
-                  <p className="text-sm">Ajusta los filtros o agrega un nuevo cliente.</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {paginatedUsers.map((user) => {
-                    const channel = detectChannel(user);
-                    const agent = user.assigned_agent || user.assignedAgent;
-                    const agentName = agent?.name || (user.assigned_to ? 'Agente asignado' : null);
-                    let realPhone = user.phone_number;
-                    if (!realPhone || realPhone.length > 15) {
-                      if (user.custom_attributes) {
-                        const attrs = user.custom_attributes;
-                        realPhone = attrs.real_phone_number || attrs.whatsapp_jid || attrs.whatsapp_number || attrs.phone || attrs.phoneNumber;
+            {viewMode === 'table' ? (
+              <ResponsiveList
+                columns={responsiveColumns}
+                data={paginatedUsers}
+                onRowClick={(user) => { void openChatForClient(user); }}
+                onRowSelect={(user) => toggleSelect(user.id, { stopPropagation: () => { } } as any)}
+                selectedIds={selectedIds}
+                getId={(user) => user.id}
+                actions={(user) => [
+                  {
+                    icon: <Eye className="w-4 h-4" />,
+                    label: 'Ver Chat',
+                    onClick: (e) => { e.stopPropagation(); void openChatForClient(user); },
+                    tooltip: 'Ver Chat'
+                  },
+                  {
+                    element: (
+                      <ClientActionsDropdown
+                        onViewChat={() => { void openChatForClient(user); }}
+                        onViewProfile={() => setProfileUser(user)}
+                        onAssignAgent={() => {
+                          setSelectedAgentForAssign(user.assigned_to || user.assigned_agent?.id || '');
+                          setAssignModalUser(user);
+                        }}
+                        onEdit={() => handleEditUser(user)}
+                        onDelete={() => setConfirmDelete({ id: user.id })}
+                      />
+                    )
+                  }
+                ]}
+                pagination={{
+                  currentPage,
+                  totalPages,
+                  onPageChange: setCurrentPage
+                }}
+              />
+            ) : (
+              <>
+                {paginatedUsers.length === 0 ? (
+                  <div className="text-center py-16 text-slate-400">
+                    <MessageSquare className="w-12 h-12 mx-auto mb-3 opacity-30" />
+                    <p className="font-semibold">Sin clientes</p>
+                    <p className="text-sm">Ajusta los filtros o agrega un nuevo cliente.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {paginatedUsers.map((user) => {
+                      const channel = detectChannel(user);
+                      const agent = user.assigned_agent || user.assignedAgent;
+                      const agentName = agent?.name || (user.assigned_to ? 'Agente asignado' : null);
+                      let realPhone = user.phone_number;
+                      if (!realPhone || realPhone.length > 15) {
+                        if (user.custom_attributes) {
+                          const attrs = user.custom_attributes;
+                          realPhone = attrs.real_phone_number || attrs.whatsapp_jid || attrs.whatsapp_number || attrs.phone || attrs.phoneNumber;
+                        }
                       }
-                    }
-                    if (!realPhone) realPhone = user.phone_number;
-                    const { prefix, number } = formatPhoneNumber(realPhone);
-                    return (
-                      <div
-                        key={user.id}
-                        onClick={() => { void openChatForClient(user); }}
-                        className="group relative bg-white dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 rounded-2xl p-4 hover:border-accent-500/40 hover:shadow-lg hover:shadow-accent-500/5 transition-all cursor-pointer"
-                      >
-                        {/* Header row */}
-                        <div className="flex items-start justify-between mb-3">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-accent-500/20 to-accent-600/10 flex items-center justify-center shrink-0">
-                              <span className="text-accent-500 font-black text-base">
-                                {(user.profile_name || realPhone || '?').charAt(0).toUpperCase()}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => { e.stopPropagation(); setProfileUser(user); }}
-                              className="text-left"
-                              title="Ver perfil 360"
-                            >
-                              <p className="font-bold text-slate-900 dark:text-white text-sm leading-tight group-hover:text-accent-500 transition-colors">
-                                {user.profile_name || 'Sin nombre'}
-                              </p>
-                              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                                {prefix && <span className="text-accent-500 font-bold">{prefix} </span>}{number || realPhone}
-                              </p>
-                            </button>
-                          </div>
-                          {channel && (
-                            <div className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold uppercase border ${getChannelColor(channel)}`}>
-                              {getChannelIcon(channel)}
-                              <span>{channel}</span>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Status row */}
-                        <div className="flex items-center justify-between">
-                          {user.bot_state === 'handoff' ? (
-                            <div className="flex items-center gap-1.5 px-2 py-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-lg text-xs font-bold">
-                              <UserCheck className="w-3.5 h-3.5" /><span>Humano</span>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1.5 px-2 py-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-lg text-xs font-bold">
-                              <Cpu className="w-3.5 h-3.5" /><span>Bot</span>
-                            </div>
-                          )}
-                          {agentName ? (
-                            <div className="flex items-center gap-1.5">
-                              <div className="w-5 h-5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-black text-[10px] flex items-center justify-center border border-emerald-500/20">
-                                {agentName.charAt(0).toUpperCase()}
+                      if (!realPhone) realPhone = user.phone_number;
+                      const { prefix, number } = formatPhoneNumber(realPhone);
+                      return (
+                        <div
+                          key={user.id}
+                          onClick={() => { void openChatForClient(user); }}
+                          className="group relative bg-white dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 rounded-2xl p-4 hover:border-accent-500/40 hover:shadow-lg hover:shadow-accent-500/5 transition-all cursor-pointer"
+                        >
+                          {/* Header row */}
+                          <div className="flex items-start justify-between mb-3">
+                            <div className="flex items-center gap-3">
+                              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-accent-500/20 to-accent-600/10 flex items-center justify-center shrink-0">
+                                <span className="text-accent-500 font-black text-base">
+                                  {(user.profile_name || realPhone || '?').charAt(0).toUpperCase()}
+                                </span>
                               </div>
-                              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 truncate max-w-[100px]">{agentName}</span>
-                            </div>
-                          ) : (
-                            <span className="text-[10px] text-slate-400 font-medium">Sin agente</span>
-                          )}
-                        </div>
-
-                        {/* Last interaction */}
-                        <p className="text-[10px] text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-slate-700/50">
-                          Última interacción: {formatDate(user.last_active_at)}
-                        </p>
-
-                        {/* Tags */}
-                        {getUserTags(user).length > 0 && (
-                          <div className="flex flex-wrap gap-1 mt-2">
-                            {getUserTags(user).slice(0, 4).map((tag) => (
-                              <span
-                                key={tag}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-500/10 text-accent-600 dark:text-accent-400 border border-accent-500/20 text-[10px] font-bold uppercase tracking-wider"
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setProfileUser(user); }}
+                                className="text-left"
+                                title="Ver perfil 360"
                               >
-                                <Tag className="w-2.5 h-2.5" />
-                                {tag}
-                              </span>
-                            ))}
-                            {getUserTags(user).length > 4 && (
-                              <span className="text-[10px] font-bold text-slate-400 self-center">
-                                +{getUserTags(user).length - 4}
-                              </span>
+                                <p className="font-bold text-slate-900 dark:text-white text-sm leading-tight group-hover:text-accent-500 transition-colors">
+                                  {user.profile_name || 'Sin nombre'}
+                                </p>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                                  {prefix && <span className="text-accent-500 font-bold">{prefix} </span>}{number || realPhone}
+                                </p>
+                              </button>
+                            </div>
+                            {channel && (
+                              <div className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold uppercase border ${getChannelColor(channel)}`}>
+                                {getChannelIcon(channel)}
+                                <span>{channel}</span>
+                              </div>
                             )}
                           </div>
-                        )}
 
-                        {/* Hover CTA */}
-                        <div className="absolute inset-0 rounded-2xl flex items-center justify-center bg-accent-500/5 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
-                          <span className="text-xs font-bold text-accent-500 flex items-center gap-1.5">
-                            <MessageSquare className="w-3.5 h-3.5" /> Ver conversación
-                          </span>
+                          {/* Status row */}
+                          <div className="flex items-center justify-between">
+                            {user.bot_state === 'handoff' ? (
+                              <div className="flex items-center gap-1.5 px-2 py-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-lg text-xs font-bold">
+                                <UserCheck className="w-3.5 h-3.5" /><span>Humano</span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5 px-2 py-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-lg text-xs font-bold">
+                                <Cpu className="w-3.5 h-3.5" /><span>Bot</span>
+                              </div>
+                            )}
+                            {agentName ? (
+                              <div className="flex items-center gap-1.5">
+                                <div className="w-5 h-5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-black text-[10px] flex items-center justify-center border border-emerald-500/20">
+                                  {agentName.charAt(0).toUpperCase()}
+                                </div>
+                                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 truncate max-w-[100px]">{agentName}</span>
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-slate-400 font-medium">Sin agente</span>
+                            )}
+                          </div>
+
+                          {/* Last interaction */}
+                          <p className="text-[10px] text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-slate-700/50">
+                            Última interacción: {formatDate(user.last_active_at)}
+                          </p>
+
+                          {/* Tags */}
+                          {getUserTags(user).length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-2">
+                              {getUserTags(user).slice(0, 4).map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-500/10 text-accent-600 dark:text-accent-400 border border-accent-500/20 text-[10px] font-bold uppercase tracking-wider"
+                                >
+                                  <Tag className="w-2.5 h-2.5" />
+                                  {tag}
+                                </span>
+                              ))}
+                              {getUserTags(user).length > 4 && (
+                                <span className="text-[10px] font-bold text-slate-400 self-center">
+                                  +{getUserTags(user).length - 4}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Hover CTA */}
+                          <div className="absolute inset-0 rounded-2xl flex items-center justify-center bg-accent-500/5 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+                            <span className="text-xs font-bold text-accent-500 flex items-center gap-1.5">
+                              <MessageSquare className="w-3.5 h-3.5" /> Ver conversación
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                      );
+                    })}
+                  </div>
+                )}
 
-              {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-center gap-2 mt-6">
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                    <button
-                      key={page}
-                      onClick={() => setCurrentPage(page)}
-                      className={`w-8 h-8 rounded-lg text-sm font-bold transition-all ${page === currentPage
-                        ? 'bg-accent-500 text-black'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                        }`}
-                    >
-                      {page}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </TableCard>
+                {/* Pagination */}
+                {totalPages > 1 && (
+                  <div className="flex items-center justify-center gap-2 mt-6">
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
+                      <button
+                        key={page}
+                        onClick={() => setCurrentPage(page)}
+                        className={`w-8 h-8 rounded-lg text-sm font-bold transition-all ${page === currentPage
+                          ? 'bg-accent-500 text-black'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                          }`}
+                      >
+                        {page}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </TableCard>
+        )}
       </PageBody>
 
       <ConfirmDialog
@@ -939,7 +1147,7 @@ export const Clients = () => {
 
       <Modal
         open={showCreateModal}
-        onClose={() => { setShowCreateModal(false); setEditingUser(null); setEditingTags([]); setTagInput(''); }}
+        onClose={() => { setShowCreateModal(false); setEditingUser(null); setEditingTags([]); setTagInput(''); setFormSedeId(''); }}
         title={editingUser ? "Editar Cliente" : "Agregar Cliente"}
         icon={<UserPlus className="w-5 h-5 text-accent-500" />}
       >
@@ -969,6 +1177,21 @@ export const Clients = () => {
               className="w-full px-4 py-3 dark:bg-white/5 border border-slate-200 dark:border-slate-800 rounded-2xl focus:border-accent-500/50 focus:ring-4 focus:ring-accent-500/5 outline-none transition-all font-bold text-sm text-slate-900 dark:text-white placeholder-slate-400/60"
             />
           </div>
+          {sedes.length > 0 && (
+            <div>
+              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">Sede</label>
+              <select
+                value={formSedeId}
+                onChange={(e) => setFormSedeId(e.target.value)}
+                className="w-full px-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-sm text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-accent-500/20"
+              >
+                <option value="">Sin sede</option>
+                {sedes.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">Email</label>
             <input

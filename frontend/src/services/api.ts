@@ -292,14 +292,14 @@ export const getConversationMessages = async (
 export const getConversationMessageUpdates = async (id: string, since: string, signal?: AbortSignal) => {
   try {
     const response = await api.get(`/conversations/${id}/messages/updates`, {
-      params: { since, wait: 1, waitMs: 6000 },
+      params: { since, wait: 1, waitMs: 2500 },
       signal,
-      timeout: 9000,
+      timeout: 5000,
     });
     return response.data;
   } catch (error: any) {
-    if (error?.name !== 'CanceledError' && error?.code !== 'ERR_CANCELED') {
-      console.error('Error checking message updates:', error);
+    if (error?.name !== 'CanceledError' && error?.code !== 'ERR_CANCELED' && error?.code !== 'ECONNABORTED') {
+      console.warn('Message update check timed out or failed; polling will retry.');
     }
     throw error;
   }
@@ -1046,160 +1046,38 @@ export const deleteCatalog = async (id: string) => {
 };
 
 // ============ Knowledge Base (RAG) endpoints ============
-const MOCK_KNOWLEDGE_BASES = [
-  {
-    id: 'kb-mock-1',
-    name: 'Productos y Servicios',
-    description: 'Información de productos, precios y disponibilidad',
-    documentCount: 3,
-    chunkSize: 500,
-    chunkOverlap: 50,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'kb-mock-2',
-    name: 'FAQ y Soporte',
-    description: 'Preguntas frecuentes y políticas de atención',
-    documentCount: 2,
-    chunkSize: 400,
-    chunkOverlap: 30,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-];
+export const getKnowledgeBases = async () => (await api.get('/knowledge/bases')).data;
+export const createKnowledgeBase = async (data: { name: string; description?: string }) => (await api.post('/knowledge/bases', data)).data;
+export const deleteKnowledgeBase = async (id: string) => (await api.delete('/knowledge/bases/' + id)).data;
+export const getKnowledgeDocuments = async (baseId: string) => (await api.get('/knowledge/bases/' + baseId + '/documents')).data;
+export const addDocument = async (baseId: string, data: { title: string; content?: string; url?: string; type: string }) => (await api.post('/knowledge/bases/' + baseId + '/documents', data)).data;
+export const reindexKnowledgeDocument = async (docId: string) => (await api.post('/knowledge/documents/' + docId + '/reindex')).data;
+export const deleteDocument = async (_baseId: string, docId: string) => (await api.delete('/knowledge/documents/' + docId)).data;
+export const ragQuery = async (data: { knowledgeBaseId: string; query: string }) => (await api.post('/knowledge/rag', data)).data;
 
-const MOCK_DOCUMENTS: Record<string, any[]> = {
-  'kb-mock-1': [
-    { id: 'doc-mock-1', title: 'Catálogo de productos 2024', type: 'text', status: 'ready', chunkCount: 8, createdAt: new Date().toISOString() },
-    { id: 'doc-mock-2', title: 'Política de precios', type: 'text', status: 'ready', chunkCount: 4, createdAt: new Date().toISOString() },
-    { id: 'doc-mock-3', title: 'https://ejemplo.com/productos', type: 'url', status: 'ready', chunkCount: 6, createdAt: new Date().toISOString() },
-  ],
-  'kb-mock-2': [
-    { id: 'doc-mock-4', title: 'Preguntas frecuentes', type: 'text', status: 'ready', chunkCount: 12, createdAt: new Date().toISOString() },
-    { id: 'doc-mock-5', title: 'Términos del servicio', type: 'text', status: 'processing', chunkCount: 0, createdAt: new Date().toISOString() },
-  ],
-};
-
-export const getKnowledgeBases = async () => {
-  try {
-    const response = await api.get('/knowledge/bases');
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: using mock KB data');
-    return MOCK_KNOWLEDGE_BASES;
-  }
-};
-
-export const createKnowledgeBase = async (data: { name: string; description?: string }) => {
-  try {
-    const response = await api.post('/knowledge/bases', data);
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: mock create KB');
-    return { id: `kb-mock-${Date.now()}`, ...data, documentCount: 0, chunkSize: 500, chunkOverlap: 50, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-  }
-};
-
-export const deleteKnowledgeBase = async (id: string) => {
-  try {
-    const response = await api.delete(`/knowledge/bases/${id}`);
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: mock delete KB');
-    return { success: true };
-  }
-};
-
-export const getKnowledgeDocuments = async (baseId: string) => {
-  try {
-    const response = await api.get(`/knowledge/bases/${baseId}/documents`);
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: using mock documents');
-    return MOCK_DOCUMENTS[baseId] || [];
-  }
-};
-
-export const addDocument = async (baseId: string, data: { title: string; content?: string; url?: string; type: string }) => {
-  try {
-    const response = await api.post(`/knowledge/bases/${baseId}/documents`, data);
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: mock add document');
-    return { id: `doc-mock-${Date.now()}`, title: data.title, type: data.type, status: 'processing', chunkCount: 0, createdAt: new Date().toISOString() };
-  }
-};
-
-export const deleteDocument = async (_baseId: string, docId: string) => {
-  try {
-    const response = await api.delete(`/knowledge/documents/${docId}`);
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: mock delete document');
-    return { success: true };
-  }
-};
-
-export const ragQuery = async (data: { knowledgeBaseId: string; query: string }) => {
-  try {
-    const response = await api.post('/knowledge/rag', data);
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: mock RAG query');
-    const mockSources = [
-      { title: 'Fragmento sobre productos', content: 'Nuestros productos incluyen camisetas, tazas y gorras personalizadas.', similarity: 0.92 },
-      { title: 'Información de precios', content: 'Los precios van desde $9.99 para planes básicos hasta $29.99 para premium.', similarity: 0.78 },
-    ];
-    return {
-      context: 'Información relevante encontrada en la base de conocimiento:\n' + mockSources.map(s => s.content).join('\n'),
-      sources: mockSources,
-      query: data.query,
-      knowledgeBaseId: data.knowledgeBaseId,
-    };
-  }
+export const simulateKnowledgeBot = async (data: {
+  knowledgeBaseId: string;
+  query: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  provider?: string;
+  model?: string;
+  systemPrompt?: string;
+  userPrompt?: string;
+  temperature?: number;
+  maxTokens?: number;
+  topK?: number;
+  minSimilarity?: number;
+  autoHandoff?: boolean;
+}) => {
+  const response = await api.post('/knowledge/simulate', data);
+  return response.data;
 };
 
 // ============ AI Provider endpoints ============
-export const getAIProviders = async () => {
-  try {
-    const response = await api.get('/ai/providers');
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: using mock AI provider config');
-    const saved = localStorage.getItem('sparkbot_ai_providers');
-    return saved ? JSON.parse(saved) : [];
-  }
-};
-
-export const saveAIProvider = async (data: { provider: string; apiKey: string; model: string; baseUrl?: string }) => {
-  try {
-    const response = await api.post('/ai/providers', data);
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: saving AI provider to localStorage');
-    const saved = localStorage.getItem('sparkbot_ai_providers');
-    const providers = saved ? JSON.parse(saved) : [];
-    const existing = providers.findIndex((p: any) => p.provider === data.provider);
-    if (existing >= 0) providers[existing] = { ...providers[existing], ...data };
-    else providers.push({ id: `provider-${Date.now()}`, ...data });
-    localStorage.setItem('sparkbot_ai_providers', JSON.stringify(providers));
-    return { success: true };
-  }
-};
-
-export const deleteAIProvider = async (provider: string) => {
-  try {
-    const response = await api.delete(`/ai/providers/${provider}`);
-    return response.data;
-  } catch (error) {
-    console.warn('API fallback: deleting AI provider from localStorage');
-    const saved = localStorage.getItem('sparkbot_ai_providers');
-    const providers = saved ? JSON.parse(saved) : [];
-    localStorage.setItem('sparkbot_ai_providers', JSON.stringify(providers.filter((p: any) => p.provider !== provider)));
-    return { success: true };
-  }
-};
+export const getAIProviders = async () => (await api.get('/ai/providers')).data;
+export const saveAIProvider = async (data: { provider: string; apiKey: string; model: string; baseUrl?: string }) => (await api.post('/ai/providers', data)).data;
+export const testAIProvider = async (provider: string) => (await api.post('/ai/providers/' + provider + '/test')).data;
+export const deleteAIProvider = async (provider: string) => (await api.delete('/ai/providers/' + provider)).data;
 
 export const uploadProductMedia = async (file: File) => {
   try {
@@ -1621,6 +1499,31 @@ export const getReminders = async () => {
   }
 };
 
+export interface ReminderStats {
+  validNumbers: number;
+  invalidNumbers: number;
+  totalContacts: number;
+  uniqueClients: number;
+  pending: number;
+  delivered: number;
+  failed: number;
+  deliveryRate: number;
+  totalReminders: number;
+  scheduledReminders: number;
+  salesTotal: number;
+  vehicles: number;
+}
+
+export const getReminderStats = async (): Promise<ReminderStats> => {
+  try {
+    const response = await api.get('/reminders/stats');
+    return response.data;
+  } catch (error) {
+    console.error('Error fetching reminder stats:', error);
+    throw error;
+  }
+};
+
 export const getReminder = async (id: string) => {
   try {
     const response = await api.get(`/reminders/${id}`);
@@ -1948,6 +1851,292 @@ export const exportSpecificReportExcel = async (source: ReportSource, id: string
     { format: 'xlsx' },
     `reporte_especifico_${source}.xlsx`,
   );
+};
+
+export interface ReconciliationFilters {
+  startDate?: string;
+  endDate?: string;
+  sedeId?: string;
+  campaignId?: string;
+  phone?: string;
+}
+
+export interface ReconciliationFilterOptions {
+  sedes: Array<{ id: string; name: string }>;
+  campaigns: Array<{ id: string; name: string }>;
+}
+
+export interface ReconciliationReport {
+  generatedAt: string;
+  filters: {
+    startDate: string;
+    endDate: string;
+    sedeId: string;
+    campaignId: string;
+    phone: string;
+  };
+  indicators: {
+    totalLogicalCommunications: number;
+    totalSendAttempts: number;
+    totalProviderAccepted: number;
+    totalConfirmedDeliveries: number;
+    totalDefinitiveFailures: number;
+    totalAntispamFailures: number;
+    totalRateLimitFailures: number;
+    totalTechnicalFailures: number;
+    totalPending: number;
+    totalDuplicatesIdentified: number;
+    avgFrequencyPerRecipient: number;
+  };
+  reconciliation: {
+    rawSentRecords: number;
+    confirmedDeliveries: number;
+    definitiveFailures: number;
+    pendingConfirmation: number;
+    mathematicalDifference: number;
+    explainedDifference: number;
+    unexplainedDifference: number;
+    isReconciled: boolean;
+    auditStatus: string;
+    explanations: Array<{
+      category: string;
+      count: number;
+      description: string;
+      verifiableSource: string;
+    }>;
+  };
+  failureClassification: Array<{
+    category: string;
+    label: string;
+    count: number;
+    percentage: number;
+    remainsAsDeliveryFailure: boolean;
+  }>;
+  repetitionSummary: {
+    logicalDuplicates: number;
+    technicalRetries: number;
+    repetitiveCommunications: number;
+  };
+  diagnostics: {
+    repetitiveNumbers: Array<{
+      phone: string;
+      totalAttempts: number;
+      uniqueCampaigns: number;
+      antispamBlocks: number;
+      lastSentAt: string | null;
+    }>;
+    frequentContents: Array<{
+      contentPreview: string;
+      contentHash: string;
+      sendCount: number;
+      uniqueRecipients: number;
+      antispamBlocks: number;
+    }>;
+    campaignsWithAntispam: Array<{
+      campaignId: string;
+      campaignName: string;
+      sourceType: 'campaign' | 'reminder' | 'direct';
+      totalAttempts: number;
+      delivered: number;
+      antispamBlocks: number;
+      rateLimitBlocks: number;
+      failureRate: number;
+    }>;
+    sedesFailureRates: Array<{
+      sedeId: string;
+      sedeName: string;
+      totalAttempts: number;
+      delivered: number;
+      failed: number;
+      antispamBlocks: number;
+      failureRate: number;
+    }>;
+    periodsWithBlocks: Array<{
+      period: string;
+      totalAttempts: number;
+      antispamBlocks: number;
+      rateLimitBlocks: number;
+      otherFailures: number;
+    }>;
+    providersRestrictions: Array<{
+      provider: string;
+      totalAttempts: number;
+      antispamBlocks: number;
+      rateLimitBlocks: number;
+      providerRestrictions: number;
+      technicalErrors: number;
+    }>;
+  };
+  records: Array<{
+    id: string;
+    logicalKey: string;
+    sourceType: 'campaign' | 'reminder' | 'direct';
+    campaignId: string;
+    campaignName: string;
+    sedeName: string;
+    provider: string;
+    phone: string;
+    messageId: string;
+    contentPreview: string;
+    attempts: number;
+    finalStatus: 'delivered' | 'accepted' | 'failed' | 'pending';
+    failureCategory: string | null;
+    failureCategoryLabel: string;
+    repetitionType: string;
+    repetitionTypeLabel: string;
+    providerResponse: string;
+    sentAt: string | null;
+  }>;
+}
+
+export const getReconciliationFilterOptions = async (): Promise<ReconciliationFilterOptions> => {
+  const { data } = await api.get('/reports/reconciliation/filters');
+  return data;
+};
+
+export const getReconciliationReport = async (filters: ReconciliationFilters = {}): Promise<ReconciliationReport> => {
+  const params = Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined && v !== ''));
+  const { data } = await api.get('/reports/reconciliation', { params });
+  return data;
+};
+
+export const exportReconciliationExcel = async (filters: ReconciliationFilters = {}): Promise<void> => {
+  await downloadReportExcel(
+    '/reports/reconciliation',
+    { format: 'xlsx', ...Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined && v !== '')) },
+    'conciliacion_antispam.xlsx',
+  );
+};
+
+// ─── Tableros ITV (números válidos / interacciones / ITV aprobado) ──────────
+
+export interface ItvMetrics {
+  validNumbers: number;
+  interactingCustomers: number;
+  customersWithITV: number;
+  excludedContacts?: number;
+  pendingITV?: number;
+  failedITV?: number;
+}
+
+export interface ItvRecord {
+  id: string;
+  organization_id: string;
+  contact_id: string | null;
+  sede_id: string | null;
+  phone_number: string;
+  profile_name: string | null;
+  is_valid_number: boolean;
+  number_invalid_reason: string | null;
+  has_interacted: boolean;
+  interaction_excluded: boolean;
+  interaction_excluded_reason: string | null;
+  interacted_at: string | null;
+  itv_status: 'pending' | 'passed' | 'failed';
+  itv_source: 'counter' | 'coupon' | 'flow' | 'manual' | null;
+  itv_coupon_code: string | null;
+  itv_origin_answer: string | null;
+  itv_validated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ItvBoard = 'valid' | 'interactions' | 'itv';
+
+export const getItvDashboard = async (sedeId?: string): Promise<ItvMetrics> => {
+  const response = await api.get('/itv/dashboard', { params: sedeId ? { sedeId } : {} });
+  return response.data;
+};
+
+export const getItvRecords = async (params: {
+  board?: ItvBoard;
+  sedeId?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<{ records: ItvRecord[]; total: number }> => {
+  const response = await api.get('/itv/records', { params });
+  return response.data;
+};
+
+// ─── Sedes (sedes/sucursales de la empresa) ─────────────────────────────────
+
+export interface Sede {
+  id: string;
+  organization_id: string;
+  name: string;
+  code: string | null;
+  address: string | null;
+  phone: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export const getSedes = async (): Promise<Sede[]> => {
+  const response = await api.get('/sedes');
+  return response.data;
+};
+
+export const createSede = async (data: { name: string; code?: string; address?: string; phone?: string }): Promise<Sede> => {
+  const response = await api.post('/sedes', data);
+  return response.data;
+};
+
+export const updateSede = async (id: string, data: Partial<Sede>): Promise<Sede> => {
+  const response = await api.put(`/sedes/${id}`, data);
+  return response.data;
+};
+
+export const deleteSede = async (id: string): Promise<void> => {
+  await api.delete(`/sedes/${id}`);
+};
+
+export const syncItvRecords = async (): Promise<{ synced: number; skippedFake: number }> => {
+  const response = await api.post('/itv/sync');
+  return response.data;
+};
+
+export const createItvRecord = async (data: Partial<ItvRecord>): Promise<ItvRecord> => {
+  const response = await api.post('/itv/records', data);
+  return response.data;
+};
+
+export const updateItvRecord = async (id: string, data: Partial<ItvRecord>): Promise<ItvRecord> => {
+  const response = await api.put(`/itv/records/${id}`, data);
+  return response.data;
+};
+
+export const deleteItvRecord = async (id: string): Promise<void> => {
+  await api.delete(`/itv/records/${id}`);
+};
+
+/** Enlace público (token) para que usuarios externos validen su ITV. */
+export const getItvPublicLink = async (): Promise<{ token: string; name: string; is_active: boolean }> => {
+  const response = await api.get('/itv/public-link');
+  return response.data;
+};
+
+export const setItvPublicLink = async (isActive: boolean) => {
+  const response = await api.patch('/itv/public-link', { is_active: isActive });
+  return response.data;
+};
+
+/** Consulta pública (sin sesión) del listado ITV por teléfono. */
+export const checkItvPublic = async (token: string, phone?: string): Promise<{
+  name: string;
+  records: Array<{
+    profile_name: string;
+    phone: string;
+    itv_status: string;
+    itv_validated_at: string | null;
+    passed: boolean;
+  }>;
+}> => {
+  const response = await api.get(`/public-itv/${encodeURIComponent(token)}/records`, {
+    params: phone ? { phone } : undefined,
+  });
+  return response.data;
 };
 
 export default api;

@@ -66,23 +66,23 @@ export const CatalogEditor = ({ open, catalog: initialCatalog, onSave, onClose, 
   return (
     <div className="absolute inset-0 z-50 flex justify-end">
       <div className="absolute inset-0 bg-black/50 animate-in fade-in duration-200" onClick={onClose} />
-      <div className="w-full max-w-2xl bg-white dark:bg-dark-card shadow-2xl relative z-10 flex flex-col animate-in slide-in-from-right duration-500 border-l border-gray-100 dark:border-white/5">
-        <div className="px-8 py-6 border-b border-gray-100 dark:border-white/5 flex items-center justify-between bg-white dark:bg-dark-card">
-          <div>
-            <h2 className="text-xl font-black text-gray-900 dark:text-white tracking-tight">{catalog?.id ? 'Editar Catálogo' : 'Nuevo Catálogo'}</h2>
-            <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mt-1">Configura los detalles e items</p>
+      <div className="ci-drawer-panel bg-white dark:bg-dark-card shadow-2xl relative z-10 flex flex-col animate-in slide-in-from-right duration-500 border-l border-gray-100 dark:border-white/5">
+        <div className="ci-drawer-header border-b border-gray-100 dark:border-white/5 flex items-center justify-between gap-2 bg-white dark:bg-dark-card">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-xl font-black text-gray-900 dark:text-white tracking-tight">{catalog?.id ? 'Editar Catálogo' : 'Nuevo Catálogo'}</h2>
+            <p className="text-[9px] sm:text-[10px] font-black text-gray-400 uppercase tracking-widest mt-1">Configura los detalles e items</p>
           </div>
-          <div className="flex items-center gap-3">
-            <button onClick={onClose} className="w-10 h-10 rounded-xl dark:bg-dark-card flex items-center justify-center text-gray-400 hover:text-red-500 transition-all">
-              <X className="w-5 h-5" />
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button onClick={onClose} className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl dark:bg-dark-card flex items-center justify-center text-gray-400 hover:text-red-500 transition-all">
+              <X className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
-            <button onClick={() => onSave(catalog)} disabled={loading} className="bg-accent-500 hover:bg-accent-600 text-black px-6 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shadow-lg flex items-center gap-2 disabled:opacity-50">
+            <button onClick={() => onSave(catalog)} disabled={loading} className="bg-accent-500 hover:bg-accent-600 text-black px-3 sm:px-6 py-2 sm:py-2.5 rounded-xl font-black text-[9px] sm:text-[10px] uppercase tracking-widest transition-all shadow-lg flex items-center gap-1.5 sm:gap-2 disabled:opacity-50">
               <Save className="w-4 h-4" /> {loading ? 'Guardando...' : 'Guardar'}
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-8 custom-scrollbar space-y-8">
+        <div className="ci-drawer-body flex-1 overflow-y-auto custom-scrollbar space-y-6 sm:space-y-8">
           <div className="space-y-4">
             <div>
               <label className="block text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mb-2">Nombre del catálogo</label>

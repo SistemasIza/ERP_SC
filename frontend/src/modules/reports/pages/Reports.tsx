@@ -3,8 +3,9 @@ import { TbReportSearch } from 'react-icons/tb';
 import {
   BarChart3, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Download,
   FileSearch, FileSpreadsheet, Filter, MessageSquare, RefreshCw, Search,
-  BellRing, Users, AlertCircle, FileText, Eye, Loader2,
+  BellRing, Users, AlertCircle, FileText, Eye, Loader2, ShieldAlert,
 } from 'lucide-react';
+import { ReconciliationPanel } from '../components/ReconciliationPanel';
 import { PageHeader } from '../../../components/layout/PageHeader';
 import { PageContainer } from '../../../components/layout/PageContainer';
 import { PageBody } from '../../../components/layout/PageBody';
@@ -244,7 +245,7 @@ function DetailSection({ section }: { section: ReportSection }) {
 
 export const Reports = () => {
   const { addNotification } = useNotifications();
-  const [mode, setMode] = useState<ReportMode>('general');
+  const [mode, setMode] = useState<ReportMode | 'reconciliation'>('general');
   const [source, setSource] = useState<ReportSource>('conversations');
   const [draftFilters, setDraftFilters] = useState<DraftFilters>(initialFilters);
   const [appliedFilters, setAppliedFilters] = useState<DraftFilters>(initialFilters);
@@ -289,7 +290,7 @@ export const Reports = () => {
     setAppliedFilters(current => ({ ...current, status: '', channel: '' }));
   };
 
-  const changeMode = (next: ReportMode) => {
+  const changeMode = (next: ReportMode | 'reconciliation') => {
     setMode(next);
     setDetailError('');
   };
@@ -362,28 +363,39 @@ export const Reports = () => {
         <div className="grid gap-4 xl:grid-cols-[1fr_auto]">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/40 sm:p-5">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-              <div className="grid flex-1 grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/60 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="grid flex-1 grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/60 sm:grid-cols-4 lg:grid-cols-7">
                 <button type="button" onClick={() => changeMode('general')} className={`rounded-lg px-3 py-2.5 text-sm transition-colors ${mode === 'general' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'}`}>
                   General
                 </button>
                 <button type="button" onClick={() => changeMode('specific')} className={`rounded-lg px-3 py-2.5 text-sm transition-colors ${mode === 'specific' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'}`}>
                   Específico
                 </button>
+                <button type="button" onClick={() => changeMode('reconciliation')} className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2.5 text-sm transition-colors ${mode === 'reconciliation' ? 'bg-white text-rose-600 shadow-sm dark:bg-slate-900 dark:text-rose-400' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'}`}>
+                  <ShieldAlert className="h-4 w-4" /> Conciliación
+                </button>
                 {(['conversations', 'campaigns', 'reminders', 'leads'] as ReportSource[]).map((item) => {
                   const Icon = sourceMeta[item].icon;
                   return (
-                    <button key={item} type="button" onClick={() => selectSource(item)} className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm transition-colors ${source === item ? 'bg-white text-accent-600 shadow-sm dark:bg-slate-900 dark:text-accent-400' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'}`}>
+                    <button key={item} type="button" onClick={() => { if (mode === 'reconciliation') setMode('general'); selectSource(item); }} className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm transition-colors ${mode !== 'reconciliation' && source === item ? 'bg-white text-accent-600 shadow-sm dark:bg-slate-900 dark:text-accent-400' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'}`}>
                       <Icon className="h-4 w-4" /> {sourceMeta[item].label}
                     </button>
                   );
                 })}
               </div>
-              <button type="button" disabled={loading || exporting} onClick={() => void exportCurrent()} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm text-white transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-white dark:text-slate-900">
-                {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
-                {mode === 'general' ? 'Exportar Excel' : 'Exportar listado'}
-              </button>
+              {mode !== 'reconciliation' && (
+                <button type="button" disabled={loading || exporting} onClick={() => void exportCurrent()} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm text-white transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-white dark:text-slate-900">
+                  {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+                  {mode === 'general' ? 'Exportar Excel' : 'Exportar listado'}
+                </button>
+              )}
             </div>
           </div>
+        </div>
+
+        {mode === 'reconciliation' ? (
+          <ReconciliationPanel />
+        ) : (
+          <>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/40 sm:p-5">
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[150px_150px_170px_170px_minmax(200px,1fr)_auto]">
@@ -423,7 +435,6 @@ export const Reports = () => {
               {(activeFilterCount > 0 || hasReportChanges) && <button type="button" onClick={() => { const empty = initialFilters(); setDraftFilters(empty); setAppliedFilters(empty); }} className="text-accent-600 hover:underline dark:text-accent-400">Limpiar filtros</button>}
             </div>
           </div>
-        </div>
 
         {error && (
           <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-300">
@@ -486,6 +497,8 @@ export const Reports = () => {
             </div>
           ) : null}
         </section>
+            </>
+          )}
       </PageBody>
 
       <Modal

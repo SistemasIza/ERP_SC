@@ -56,7 +56,7 @@ const stepsMeta = [
 
 // Vista previa de la plantilla Excel estática (coincide con /reminders/template-excel)
 const templatePreviewHeaders = ['telefono', 'nombre_completo', 'placa', 'dni', 'fecha_revision', 'dias'];
-const templatePreviewRow = ['999888777', 'Juan Pérez García', 'ABC-123', '45678901', '15/08/2026', 'auto'];
+const templatePreviewRow = ['999888777', 'Juan Pérez García', 'ABC-123', '45678901', '15/02/2027', '=E5-HOY()'];
 
 export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminderModalProps) => {
   const { addNotification } = useNotifications();
@@ -464,7 +464,6 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
       open={open}
       onClose={onClose}
       size="full"
-      className="!max-h-[calc(100dvh-2.5rem)] sm:!max-h-[calc(100dvh-2rem)]"
       title="Nuevo Recordatorio"
       subtitle="Carga contactos, personaliza el mensaje y prográma el envío automático"
       icon={<Clock className="w-5 h-5 text-accent-500" />}
@@ -485,11 +484,10 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
             const done = idx < step;
             return (
               <div key={s.label} className="flex flex-col items-center gap-1.5">
-                <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-black shrink-0 transition-all duration-300 ${
-                  done ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30' :
+                <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-black shrink-0 transition-all duration-300 ${done ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30' :
                   active ? 'bg-accent-500 text-black shadow-lg shadow-accent-500/30 ring-4 ring-accent-500/10' :
-                  'bg-white dark:bg-slate-800 text-slate-400 border-2 border-slate-200 dark:border-slate-700'
-                }`}>
+                    'bg-white dark:bg-slate-800 text-slate-400 border-2 border-slate-200 dark:border-slate-700'
+                  }`}>
                   {done ? <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : idx}
                 </div>
                 <div className="text-center min-w-0">
@@ -553,9 +551,22 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
                   <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[9px] font-black uppercase tracking-widest">.xlsx</span>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  100% editable, lista para copiar/pegar contactos. La columna <span className="text-emerald-600 dark:text-emerald-400 font-bold">telefono</span> es obligatoria.
+                  Incluye colores guía y hoja de instrucciones. La columna <span className="text-emerald-600 dark:text-emerald-400 font-bold">telefono</span> es obligatoria.
                 </p>
               </div>
+            </div>
+
+            {/* Leyenda de colores igual a la del Excel descargable */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 bg-[#ECFDF5] dark:bg-emerald-950/30 border-b border-emerald-100 dark:border-emerald-900/40 text-[9px] font-bold">
+              <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200">
+                <i className="w-2.5 h-2.5 rounded-sm bg-[#EFF8FF] border border-slate-300 inline-block" /> Llenar
+              </span>
+              <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200">
+                <i className="w-2.5 h-2.5 rounded-sm bg-[#D1FAE5] border border-emerald-300 inline-block" /> Calculado solo
+              </span>
+              <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200">
+                <i className="w-2.5 h-2.5 rounded-sm bg-[#FEF3C7] border border-amber-300 inline-block" /> Ejemplo (borrar)
+              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -565,9 +576,8 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
                     {templatePreviewHeaders.map((h, i) => (
                       <th
                         key={h}
-                        className={`px-2.5 py-2 text-[9px] font-black uppercase tracking-widest text-white whitespace-nowrap border-r border-[#164a2c] last:border-r-0 ${
-                          i === 0 ? 'bg-[#1a5c38]' : 'bg-[#217346]'
-                        }`}
+                        className={`px-2.5 py-2 text-[9px] font-black uppercase tracking-widest text-white whitespace-nowrap border-r border-[#065F46] last:border-r-0 ${i === 0 ? 'bg-[#065F46]' : 'bg-[#0D9488]'
+                          }`}
                       >
                         <span className={`inline-flex items-center gap-1 ${h === 'telefono' ? 'text-orange-300' : ''}`}>
                           {h === 'telefono' ? <span className="text-[8px] bg-orange-400 text-black px-1 py-px rounded font-black">req*</span> : null}
@@ -580,7 +590,13 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
                 <tbody>
                   <tr>
                     {templatePreviewHeaders.map((h, i) => (
-                      <td key={i} className={`px-2.5 py-2 bg-white dark:bg-slate-900 whitespace-nowrap border-b border-r border-slate-100 dark:border-slate-800 last:border-r-0 ${h === 'dias' ? 'text-emerald-600 dark:text-emerald-400 italic font-bold' : 'text-slate-600 dark:text-slate-300'}`}>
+                      <td
+                        key={i}
+                        className={`px-2.5 py-2 whitespace-nowrap border-b border-r border-slate-200 dark:border-slate-700 last:border-r-0 ${h === 'dias'
+                          ? 'bg-[#D1FAE5] text-[#065F46] font-black'
+                          : 'bg-[#FEF3C7] text-amber-900 font-bold'
+                          }`}
+                      >
                         {h === 'dias' ? (
                           <span className="inline-flex items-center gap-1" title="Se calcula automáticamente">
                             {templatePreviewRow[i]} <Clock className="w-2.5 h-2.5" />
@@ -595,17 +611,17 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
               </table>
             </div>
 
-            <div className="flex items-center gap-1.5 px-4 py-2 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800">
-              <Info className="w-3 h-3 text-slate-400 shrink-0" />
+            <div className="flex items-start gap-1.5 px-4 py-2 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800">
+              <Info className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
               <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                La columna <span className="font-bold text-emerald-600 dark:text-emerald-400">dias</span> se calcula sola con HOY(): días transcurridos desde <span className="font-bold">fecha_revision</span> (columna E). Si la fecha está vacía, queda vacío.
+                En <span className="font-bold">fecha_revision</span> escribe la fecha en formato <span className="font-bold">dd/mm/yyyy</span>. La columna <span className="font-bold text-emerald-600 dark:text-emerald-400">dias</span> se calcula sola: <span className="font-bold">la fecha de esa fila − HOY()</span> (positivo si aún no llega, negativo si ya pasó; si está vacía, queda vacío). Borra las filas de ejemplo ámbar antes de subir el archivo.
               </p>
             </div>
 
             <div className="px-3 py-3">
               <button
                 onClick={downloadTemplate}
-                className="w-full flex items-center justify-center gap-2 h-10 rounded-lg text-xs font-black bg-[#217346] text-white hover:bg-[#1a5c38] transition-all cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 h-10 rounded-lg text-xs font-black bg-[#065F46] text-white hover:bg-[#064E3B] transition-all cursor-pointer"
               >
                 <Download className="w-4 h-4" /> Descargar plantilla (.xlsx)
               </button>
@@ -733,64 +749,13 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
             {parsed.headers.length > 0 && (
               <div className="mt-2.5">
                 <div className="flex items-center gap-2 mb-2">
-                  <div className="w-5 h-5 rounded-md bg-accent-500/10 flex items-center justify-center">
-                    <span className="text-accent-500 text-[10px] font-black">+</span>
-                  </div>
-                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Toca para insertar</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {parsed.headers.map((h) => (
-                    <button
-                      key={h}
-                      onClick={() => insertVariable(h)}
-                      className="group flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold rounded-xl bg-gradient-to-br from-slate-50 to-slate-100 dark:from-white/5 dark:to-white/[0.02] text-slate-600 dark:text-slate-300 hover:from-accent-500/10 hover:to-accent-500/5 hover:text-accent-600 dark:hover:text-accent-400 transition-all duration-200 border border-slate-200/60 dark:border-white/10 hover:border-accent-500/30 hover:shadow-sm active:scale-95"
-                      title={`Insertar: ${h.replace(/_/g, ' ')}`}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-accent-400/60 group-hover:bg-accent-500 transition-colors" />
-                      {h.replace(/_/g, ' ')}
-                    </button>
-                  ))}
+
                 </div>
               </div>
             )}
           </div>
-
-          <div>
-            <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1">
-              <Image className="w-3 h-3" /> Imagen (opcional)
-            </label>
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleImageSelect}
-            />
-            {imagePreview ? (
-              <div className="mt-1.5 relative inline-block">
-                <img src={imagePreview} alt="Vista previa" className="w-24 h-24 object-cover rounded-xl border border-slate-200 dark:border-slate-700" />
-                <button
-                  onClick={removeImage}
-                  className="absolute -top-2 -right-2 w-6 h-6 bg-red-500 text-white rounded-full flex items-center justify-center hover:bg-red-600 transition-all shadow-lg"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-                <p className="text-[10px] text-slate-400 mt-1">{imageFile?.name} ({(imageFile?.size || 0 / 1024).toFixed(0)}KB)</p>
-              </div>
-            ) : (
-              <button
-                onClick={() => imageInputRef.current?.click()}
-                className="mt-1.5 w-full flex items-center gap-3 px-4 py-3 border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-xl text-xs text-slate-500 hover:border-accent-500/50 hover:bg-accent-500/5 transition-all"
-              >
-                <Image className="w-5 h-5 text-slate-400" />
-                <div className="text-left">
-                  <p className="font-bold">Agregar imagen al mensaje</p>
-                  <p className="text-[10px] text-slate-400">JPG, PNG o WebP (máx. 5MB)</p>
-                </div>
-              </button>
-            )}
-          </div>
-
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1">
@@ -857,7 +822,7 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
                       className="w-full mt-1.5 px-4 py-3 dark:bg-white/5 border border-violet-300 dark:border-violet-700 rounded-xl focus:border-violet-500/50 focus:ring-4 focus:ring-violet-500/5 outline-none transition-all text-sm font-bold text-slate-900 dark:text-white"
                     />
                   )}
-                   {metaTemplateName && (
+                  {metaTemplateName && (
                     <div className="mt-1.5 flex items-center gap-2">
                       <span className="text-[10px] text-violet-400">Idioma:</span>
                       <input
@@ -1055,8 +1020,8 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
                   key={opt.value}
                   onClick={() => setScheduleType(opt.value)}
                   className={`px-2 py-3 sm:px-4 sm:py-4 rounded-xl border-2 text-center transition-all ${isActive
-                      ? 'border-accent-500 bg-accent-500/10'
-                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                    ? 'border-accent-500 bg-accent-500/10'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                     }`}
                 >
                   <Icon className={`w-5 h-5 sm:w-6 sm:h-6 mx-auto mb-1.5 sm:mb-2 ${isActive ? 'text-accent-500' : 'text-slate-400'}`} />
@@ -1100,8 +1065,8 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
                     key={opt.value}
                     onClick={() => setRecurringOption(opt.value)}
                     className={`w-full px-4 py-3 rounded-xl border-2 text-left transition-all ${recurringOption === opt.value
-                        ? 'border-accent-500 bg-accent-500/10'
-                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                      ? 'border-accent-500 bg-accent-500/10'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                       }`}
                   >
                     <p className={`text-sm font-bold ${recurringOption === opt.value ? 'text-slate-900 dark:text-white' : 'text-slate-500'}`}>{opt.label}</p>
@@ -1154,11 +1119,10 @@ export const CreateReminderModal = ({ open, onClose, onCreated }: CreateReminder
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-full text-xs font-bold border border-emerald-500/20">
               {message.replace(/\u200B/g, '').trim().split(/\s+/).filter(w => w.length > 0).length} palabras
             </span>
-            <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${
-              connections.find((c) => c.id === connectionId)?.status === 'connected'
-                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
-            }`}>
+            <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${connections.find((c) => c.id === connectionId)?.status === 'connected'
+              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
+              }`}>
               <span className={`w-1.5 h-1.5 rounded-full ${connections.find((c) => c.id === connectionId)?.status === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
               {connections.find((c) => c.id === connectionId)?.status === 'connected' ? 'Conectado' : 'Sin conexión'}
             </span>

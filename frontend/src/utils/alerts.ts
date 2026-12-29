@@ -78,7 +78,10 @@ export const playAlertSound = () => {
   }
 
   try {
-    navigator.vibrate?.([200, 80, 200]);
+    // Chrome exige un gesto del usuario previo para vibrar; sin él solo ensucia la consola.
+    if (navigator.userActivation?.hasBeenActive) {
+      navigator.vibrate?.([200, 80, 200]);
+    }
   } catch {
     // vibrate no soportado
   }

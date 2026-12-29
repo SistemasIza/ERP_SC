@@ -4,7 +4,7 @@ import {
   Send, Play, Pause, Trash2, Eye, Plus, Bell, RefreshCw, AlertTriangle,
   Clock, RotateCcw, Calendar, Download, X, Users, LayoutGrid,
   MessageSquare, Search, MoreVertical, FileSpreadsheet, CheckCircle2,
-  XCircle, AlertCircle, Reply
+  XCircle, AlertCircle, Reply, Filter, Banknote
 } from 'lucide-react';
 import { PageContainer } from '../../../components/layout/PageContainer';
 import { PageHeader } from '../../../components/layout/PageHeader';
@@ -26,7 +26,7 @@ import {
   getReminders, getReminder, sendReminder, pauseReminder, resumeReminder,
   deleteReminder, cancelReminder, exportReminderExcel, exportGeneralRemindersExcel,
   getAllReminderContacts, getReminderReplies, ReminderReply,
-  findConversationByPhone,
+  findConversationByPhone, getReminderStats, ReminderStats,
 } from '../../../services/api';
 
 interface Reminder {
@@ -240,6 +240,7 @@ export const Reminders = () => {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [exportingGeneral, setExportingGeneral] = useState(false);
+  const [globalStats, setGlobalStats] = useState<ReminderStats | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const detailRef = useRef<ReminderDetail | null>(null);
   const repliesAtRef = useRef(0);
@@ -365,8 +366,22 @@ export const Reminders = () => {
     return list.some((r) => r.status === 'sending' || r.status === 'paused');
   }, []);
 
+  const statsFetchedAtRef = useRef(0);
+
+  const loadStats = useCallback(async (force = false) => {
+    // El endpoint recorre todos los contactos; se refresca como máximo cada 15s.
+    if (!force && Date.now() - statsFetchedAtRef.current < 15000) return;
+    statsFetchedAtRef.current = Date.now();
+    try {
+      setGlobalStats(await getReminderStats());
+    } catch {
+      // Las cards son complementarias; si fallan no bloquean la vista.
+    }
+  }, []);
+
   const loadReminders = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
+    loadStats(!silent);
     try {
       const rows = await getReminders();
       const list = Array.isArray(rows) ? rows : [];
@@ -409,7 +424,7 @@ export const Reminders = () => {
     } finally {
       setLoading(false);
     }
-  }, [hasActiveSend]);
+  }, [hasActiveSend, loadStats]);
 
   useEffect(() => {
     loadReminders();
@@ -823,36 +838,81 @@ export const Reminders = () => {
       <PageBody>
         <div className="bg-white dark:bg-dark-card rounded-xl border border-slate-100 dark:border-slate-800/50 shadow-sm overflow-hidden p-6">
           {/* ── Resumen global ── */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 rounded-xl">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                <Bell className="w-3 h-3" /> Recordatorios
+          {(() => {
+            const fmtNum = (n: number) => (n ?? 0).toLocaleString('es-PE');
+            const fmtSoles = (n: number) =>
+              `S/ ${(n ?? 0).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            return (
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-6">
+                {/* Filtro automático */}
+                <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 rounded-xl">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    <Filter className="w-3 h-3" /> Filtro automático
+                  </div>
+                  <p className="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
+                    {globalStats ? fmtNum(globalStats.validNumbers) : '—'}
+                    <span className="text-[10px] font-bold text-slate-400 ml-1.5">válidos</span>
+                  </p>
+                  <p className="text-[10px] text-red-500/90 mt-0.5">
+                    {globalStats ? `${fmtNum(globalStats.invalidNumbers)} inválidos` : 'cargando…'}
+                  </p>
+                </div>
+
+                {/* Recordatorios */}
+                <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 rounded-xl">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    <Bell className="w-3 h-3" /> Recordatorios
+                  </div>
+                  <p className="text-xl font-black text-slate-900 dark:text-white mt-1">
+                    {globalStats ? fmtNum(globalStats.totalReminders) : reminders.length}
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">
+                    {globalStats ? `${globalStats.scheduledReminders} programados` : `${reminderStats.active} activos o programados`}
+                  </p>
+                </div>
+
+                {/* Clientes */}
+                <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 rounded-xl">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    <Users className="w-3 h-3" /> Clientes
+                  </div>
+                  <p className="text-xl font-black text-slate-900 dark:text-white mt-1">
+                    {globalStats ? fmtNum(globalStats.uniqueClients) : fmtNum(reminderStats.totalContacts)}
+                  </p>
+                  <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5">
+                    {globalStats ? `${fmtNum(globalStats.pending)} pendiente${globalStats.pending === 1 ? '' : 's'} de envío` : `${reminderStats.pending} pendientes de envío`}
+                  </p>
+                </div>
+
+                {/* Entregados */}
+                <div className="p-4 bg-emerald-500/5 border border-emerald-500/20 rounded-xl">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
+                    <CheckCircle2 className="w-3 h-3" /> Entregados
+                  </div>
+                  <p className="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
+                    {globalStats ? fmtNum(globalStats.delivered) : fmtNum(reminderStats.sent)}
+                  </p>
+                  <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5">
+                    {globalStats ? `${globalStats.deliveryRate}% tasa de entrega` : `${reminderStats.deliveryRate}% tasa de entrega`}
+                    {globalStats && globalStats.failed > 0 ? ` · ${fmtNum(globalStats.failed)} fallidos` : ''}
+                  </p>
+                </div>
+
+                {/* Ventas */}
+                <div className="p-4 bg-blue-500/5 border border-blue-500/20 rounded-xl">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider">
+                    <Banknote className="w-3 h-3" /> Ventas
+                  </div>
+                  <p className="text-xl font-black text-blue-600 dark:text-blue-400 mt-1">
+                    {globalStats ? fmtSoles(globalStats.salesTotal) : '—'}
+                  </p>
+                  <p className="text-[10px] text-blue-600/80 dark:text-blue-400/80 mt-0.5">
+                    {globalStats ? `${fmtNum(globalStats.vehicles)} vehículos` : 'según columnas del Excel'}
+                  </p>
+                </div>
               </div>
-              <p className="text-xl font-black text-slate-900 dark:text-white mt-1">{reminders.length}</p>
-              <p className="text-[10px] text-slate-400 mt-0.5">{reminderStats.active} activos o programados</p>
-            </div>
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 rounded-xl">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                <Users className="w-3 h-3" /> Contactos
-              </div>
-              <p className="text-xl font-black text-slate-900 dark:text-white mt-1">{reminderStats.totalContacts}</p>
-              <p className="text-[10px] text-slate-400 mt-0.5">{reminderStats.pending} pendientes de envío</p>
-            </div>
-            <div className="p-4 bg-emerald-500/5 border border-emerald-500/20 rounded-xl">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                <CheckCircle2 className="w-3 h-3" /> Entregados
-              </div>
-              <p className="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-1">{reminderStats.sent}</p>
-              <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5">{reminderStats.deliveryRate}% tasa de entrega</p>
-            </div>
-            <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-xl">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold text-red-600 dark:text-red-400 uppercase tracking-wider">
-                <XCircle className="w-3 h-3" /> Fallidos
-              </div>
-              <p className="text-xl font-black text-red-600 dark:text-red-400 mt-1">{reminderStats.failed}</p>
-              <p className="text-[10px] text-red-600/80 dark:text-red-400/80 mt-0.5">Revisa el detalle para más info</p>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* ── Barra de filtros unificada ── */}
           <div className="flex flex-col sm:flex-row gap-3 mb-5">
@@ -1095,17 +1155,17 @@ export const Reminders = () => {
       {/* ===== DETAIL POPUP ===== */}
       {!!detail && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
+          className="ci-modal-overlay fixed inset-0 z-[80] flex items-center justify-center animate-in fade-in duration-200"
           role="dialog"
           aria-modal="true"
           aria-labelledby="detail-popup-title"
         >
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={closeDetail} />
-          <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col h-[82dvh] sm:h-[78dvh] overflow-hidden">
+          <div className="ci-modal-panel ci-modal--detail relative bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden">
             <PopupHeaderAccent />
 
             {/* ── HEADER ── */}
-            <div className="relative shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="ci-modal-header relative shrink-0 border-b border-slate-100 dark:border-slate-800">
               {/* gradiente lateral decorativo */}
               <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-accent-500 via-accent-400 to-accent-600 rounded-l-2xl" />
               <div className="pl-3">
@@ -1115,7 +1175,7 @@ export const Reminders = () => {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h2 id="detail-popup-title" className="text-base font-black text-slate-900 dark:text-white truncate">
+                      <h2 id="detail-popup-title" className="ci-modal-title font-black text-slate-900 dark:text-white truncate">
                         {detail.name}
                       </h2>
                       <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${detail.status === 'completed' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20' :
@@ -1204,7 +1264,7 @@ export const Reminders = () => {
             </div>
 
             {/* ── TABS ── */}
-            <div className="shrink-0 flex items-center gap-1 px-4 sm:px-6 pt-2 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-x-auto">
+            <div className="shrink-0 flex items-center gap-1 px-[var(--modal-pad-x)] pt-2 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-x-auto">
               {[
                 { id: 'resumen', label: 'Resumen y Métricas', icon: LayoutGrid },
                 { id: 'contactos', label: `Detalle de Contactos (${detail.total})`, icon: Users },
@@ -1233,7 +1293,7 @@ export const Reminders = () => {
                   <Loader size="md" />
                 </div>
               ) : detailTab === 'resumen' ? (
-                <div className="p-4 sm:p-6 space-y-5">
+                <div className="p-[var(--modal-pad-x)] space-y-4 sm:space-y-5">
                   {/* STATS CARDS */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
                     <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 rounded-xl">
@@ -1339,7 +1399,7 @@ export const Reminders = () => {
 
                   {/* LISTA DE CONTACTOS CON ESTADO DE ENTREGA */}
                   <div className="flex-1 overflow-auto">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-4 sm:px-6 py-2 sticky top-0 bg-slate-50 dark:bg-slate-800/80 backdrop-blur border-b border-slate-100 dark:border-slate-700 z-10 min-w-[560px]">
+                    <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-[var(--modal-pad-x)] py-2 sticky top-0 bg-slate-50 dark:bg-slate-800/80 backdrop-blur border-b border-slate-100 dark:border-slate-700 z-10 min-w-[560px]">
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Contacto & Datos</span>
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Estado de Entrega</span>
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">¿Siguió la Conversación?</span>
@@ -1371,7 +1431,7 @@ export const Reminders = () => {
                         return (
                           <div
                             key={c.id}
-                            className="grid grid-cols-[1fr_auto_auto_auto] items-start gap-3 px-4 sm:px-6 py-3 border-b border-slate-50 dark:border-slate-700/50 last:border-0 hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors min-w-[560px]"
+                            className="grid grid-cols-[1fr_auto_auto_auto] items-start gap-3 px-[var(--modal-pad-x)] py-3 border-b border-slate-50 dark:border-slate-700/50 last:border-0 hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors min-w-[560px]"
                           >
                             <div className="flex items-start gap-2.5 min-w-0">
                               <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${isSent ? 'bg-emerald-500/10 text-emerald-500' :
@@ -1485,7 +1545,7 @@ export const Reminders = () => {
 
             {/* ── FOOTER ── */}
             {detail && !detailLoading && (
-              <div className="shrink-0 px-4 sm:px-6 py-3 border-t border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2">
+              <div className="shrink-0 px-[var(--modal-pad-x)] py-3 border-t border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {detail.status === 'sending' ? (
                     <button

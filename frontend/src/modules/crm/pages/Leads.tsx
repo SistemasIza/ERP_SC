@@ -183,7 +183,7 @@ export const Leads = () => {
       key: 'lead',
       header: 'Lead / Empresa',
       mobilePriority: 'high',
-      render: (lead) => (
+      render: (_value, lead) => (
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-accent-500/10 flex items-center justify-center font-black text-accent-600 dark:text-accent-400 text-sm group-hover:scale-110 transition-transform">
             {lead.name.charAt(0)}
@@ -206,7 +206,7 @@ export const Leads = () => {
       key: 'contact',
       header: 'Contacto',
       mobilePriority: 'high',
-      render: (lead) => (
+      render: (_value, lead) => (
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
             <div className="p-1 bg-slate-100 dark:bg-slate-800 rounded"><Mail className="w-3 h-3" /></div>
@@ -223,7 +223,7 @@ export const Leads = () => {
       key: 'status',
       header: 'Estado & Score',
       mobilePriority: 'medium',
-      render: (lead) => (
+      render: (_value, lead) => (
         <div className="flex items-center gap-4">
           <div className="space-y-1">
             <Badge variant={getStatusVariant(lead.status)} size="xs" dot>

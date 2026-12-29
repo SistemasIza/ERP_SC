@@ -1,5 +1,6 @@
 import express from 'express';
 import { supabase } from '../../core/config/supabase';
+import { itvService } from '../itv/itv.service';
 
 const router = express.Router();
 
@@ -37,10 +38,11 @@ router.post('/clients', async (req, res) => {
     const orgId = (req as any).organizationId;
     if (!orgId) return res.status(404).json({ error: 'Organization not found' });
 
-    const { name, email, phone, company, status, source, notes, assigned_to, tags } = req.body;
+    const { name, email, phone, company, status, source, notes, assigned_to, tags, sede_id } = req.body;
     const safeTags: string[] = Array.isArray(tags)
       ? Array.from(new Set(tags.map((t: any) => String(t ?? '').trim()).filter(Boolean))).slice(0, 20)
       : [];
+    const safeSedeId = sede_id || null;
 
     const { data, error } = await supabase
       .from('crm_clients')
@@ -76,15 +78,16 @@ router.post('/clients', async (req, res) => {
       const existingContact = existingRows?.[0];
 
       if (existingContact) {
-        if (safeTags.length > 0) {
-          await supabase
-            .from('contacts')
-            .update({
-              custom_attributes: { ...(existingContact.custom_attributes || {}), tags: safeTags },
-            })
-            .eq('id', existingContact.id)
-            .eq('organization_id', orgId);
-        }
+        await supabase
+          .from('contacts')
+          .update({
+            ...(safeSedeId ? { sede_id: safeSedeId } : {}),
+            ...(safeTags.length > 0
+              ? { custom_attributes: { ...(existingContact.custom_attributes || {}), tags: safeTags } }
+              : {}),
+          })
+          .eq('id', existingContact.id)
+          .eq('organization_id', orgId);
       } else {
         await supabase
           .from('contacts')
@@ -93,6 +96,7 @@ router.post('/clients', async (req, res) => {
             phone_number: phone,
             profile_name: name || 'Sin nombre',
             platform_type: 'whatsapp',
+            sede_id: safeSedeId,
             custom_attributes: { tags: safeTags },
           });
       }
@@ -113,8 +117,10 @@ router.put('/clients/:id', async (req, res) => {
 
     const { id } = req.params;
     // Las etiquetas se guardan en contacts.custom_attributes.tags (la tabla
-    // contacts no tiene columna propia) y se excluyen del update de crm_clients.
-    const { tags, ...updates } = req.body;
+    // contacts no tiene columna propia) y sede_id vive en contacts.sede_id;
+    // ambos se excluyen del update de crm_clients.
+    const { tags, sede_id, ...updates } = req.body;
+    const safeSedeId = sede_id === undefined ? undefined : (sede_id || null);
     const safeTags: string[] | null = Array.isArray(tags)
       ? Array.from(new Set(tags.map((t: any) => String(t ?? '').trim()).filter(Boolean))).slice(0, 20)
       : null;
@@ -146,6 +152,7 @@ router.put('/clients/:id', async (req, res) => {
               .update({
                 ...(updates.name ? { profile_name: updates.name } : {}),
                 ...(updates.phone ? { phone_number: updates.phone } : {}),
+                ...(safeSedeId !== undefined ? { sede_id: safeSedeId } : {}),
                 ...(safeTags
                   ? { custom_attributes: { ...(matchedContact.custom_attributes || {}), tags: safeTags } }
                   : {}),
@@ -169,6 +176,7 @@ router.put('/clients/:id', async (req, res) => {
     const contactUpdate: Record<string, any> = {
       ...(updates.name ? { profile_name: updates.name } : {}),
       ...(updates.phone ? { phone_number: updates.phone } : {}),
+      ...(safeSedeId !== undefined ? { sede_id: safeSedeId } : {}),
       last_active_at: new Date().toISOString(),
     };
     if (safeTags) {
@@ -469,7 +477,21 @@ router.get('/dashboard', async (req, res) => {
       .filter((o: any) => spentStatuses.has(String(o.status || '').toLowerCase()))
       .reduce((sum: number, o: any) => sum + (Number(o.total) || 0), 0);
 
+    // Tableros ITV: números válidos, clientes que interactúan y que pasaron ITV.
+    // Si la migración aún no se aplicó, devolvemos 0 en lugar de romper el dashboard.
+    let itvMetrics: any = {
+      validNumbers: 0,
+      interactingCustomers: 0,
+      customersWithITV: 0,
+    };
+    try {
+      itvMetrics = await itvService.getMetrics(orgId);
+    } catch (e) {
+      console.warn('[CRM] No se pudieron obtener los tableros CITV:', e);
+    }
+
     res.json({
+      ...itvMetrics,
       totalClients,
       totalDeals,
       openDeals: openDeals.length,

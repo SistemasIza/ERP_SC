@@ -82,14 +82,20 @@ function normalizeCellValue(value: any, key: string): string {
   }
 
   const looksDate = DATE_HINT_PATTERN.test(key);
+  // Algunas libraries escriben fechas como serial numérico sin texto cacheado.
+  const serial = typeof value === 'number'
+    ? value
+    : looksDate && typeof value === 'string' && /^\d{5}(?:\.\d+)?$/.test(value.trim())
+      ? Number(value.trim())
+      : null;
   if (
     looksDate &&
-    typeof value === 'number' &&
-    Number.isInteger(value) &&
-    value >= 20000 &&
-    value <= 70000
+    serial !== null &&
+    Number.isInteger(serial) &&
+    serial >= 20000 &&
+    serial <= 70000
   ) {
-    const parsed: any = XLSX.SSF.parse_date_code(value);
+    const parsed: any = XLSX.SSF.parse_date_code(serial);
     if (parsed && parsed.y && parsed.m && parsed.d) {
       const m = String(parsed.m).padStart(2, '0');
       const d = String(parsed.d).padStart(2, '0');
@@ -117,29 +123,51 @@ export function renderTemplate(template: string, variables: Record<string, strin
 
 export function parseExcelBase64(base64Data: string): ParsedExcel {
   const buffer = Buffer.from(base64Data, 'base64');
-  const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true, cellNF: false, cellText: true });
+  const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true, cellNF: true, cellText: true });
 
-  // Buscar la hoja más adecuada que tenga datos y columna de teléfono
-  let selectedSheet: any = null;
+  // Buscar la primera hoja de datos con encabezado de teléfono. Las plantillas
+  // pueden incluir títulos/leyendas por encima de la fila de encabezados.
   let bestJson: Array<Record<string, any>> = [];
   let bestPhoneKey = '';
 
   for (const sheetName of workbook.SheetNames) {
+    if (/^(instrucciones|gu[ií]a|leyenda|ayuda)$/i.test(sheetName.trim())) continue;
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
-    const json: Array<Record<string, any>> = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
-    if (json.length > 0) {
-      const headers = Object.keys(json[0]);
-      const foundPhone = headers.find((h) => PHONE_HEADER_PATTERN.test(h));
-      if (foundPhone) {
-        selectedSheet = sheet;
-        bestJson = json;
-        bestPhoneKey = foundPhone;
+
+    const aoa: any[][] = XLSX.utils.sheet_to_json(sheet, {
+      header: 1,
+      defval: '',
+      raw: false,
+      blankrows: true,
+    });
+
+    let headerRow = -1;
+    let foundPhone = '';
+    for (let i = 0; i < Math.min(aoa.length, 20); i++) {
+      const row = (aoa[i] || []).map((cell: any) => String(cell ?? '').trim());
+      const phone = row.find((h: string) => PHONE_HEADER_PATTERN.test(h));
+      if (phone) {
+        headerRow = i;
+        foundPhone = phone;
         break;
-      } else if (bestJson.length === 0) {
-        bestJson = json;
       }
     }
+    if (headerRow === -1) continue;
+
+    const rawHeaders = (aoa[headerRow] || []).map((c: any) => String(c ?? '').trim());
+    const json: Array<Record<string, any>> = [];
+    for (let r = headerRow + 1; r < aoa.length; r++) {
+      const row = aoa[r] || [];
+      const obj: Record<string, any> = {};
+      rawHeaders.forEach((h, idx) => {
+        if (h) obj[h] = row[idx] ?? '';
+      });
+      json.push(obj);
+    }
+    bestJson = json;
+    bestPhoneKey = foundPhone;
+    break;
   }
 
   if (bestJson.length === 0) {
@@ -409,6 +437,123 @@ export class RemindersService {
       console.error('[Reminders] Error recounting delivery:', err);
       return new Map();
     }
+  }
+
+  // ─── Estadísticas globales del módulo (cards del dashboard) ────────────────
+  // Agrega sobre reminder_contacts de toda la organización: filtro automático
+  // de números, clientes únicos, pendientes de envío, entregados/tasa y ventas
+  // (suma de variables tipo monto/precio + conteo de vehículos por placa).
+  async getStats(organizationId: string) {
+    const { data: reminders, error: remErr } = await supabase
+      .from('reminders')
+      .select('id, status')
+      .eq('organization_id', organizationId);
+    if (remErr) throw remErr;
+
+    const reminderList = reminders || [];
+    const reminderIds = reminderList.map((r: any) => r.id);
+
+    const isValidPhone = (raw: any): boolean => {
+      const digits = String(raw ?? '').replace(/\D/g, '');
+      if (!digits) return false;
+      const local = digits.startsWith('51') && digits.length === 11 ? digits.slice(2) : digits;
+      return local.length === 9 && local.startsWith('9');
+    };
+
+    const MONEY_KEY = /monto|total|precio|importe|venta|pago|soles|costo|tarifa/i;
+    const PLATE_KEY = /placa|veh[ií]culo|vehicle|auto\b/i;
+
+    const parseAmount = (raw: any): number => {
+      if (raw === null || raw === undefined) return 0;
+      const str = String(raw).trim();
+      if (!str) return 0;
+      const cleaned = str.replace(/[S/\s]/g, '');
+      const hasComma = cleaned.includes(',');
+      const hasDot = cleaned.includes('.');
+      let normalized: string;
+      if (hasComma && hasDot) {
+        // El último separador es el decimal
+        normalized = cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')
+          ? cleaned.replace(/\./g, '').replace(',', '.')
+          : cleaned.replace(/,/g, '');
+      } else if (hasComma) {
+        normalized = cleaned.replace(',', '.');
+      } else {
+        normalized = cleaned;
+      }
+      const num = Number(normalized.replace(/[^\d.\-]/g, ''));
+      return Number.isFinite(num) ? num : 0;
+    };
+
+    let validNumbers = 0;
+    let invalidNumbers = 0;
+    let pending = 0;
+    let delivered = 0;
+    let failed = 0;
+    let vehicles = 0;
+    let salesTotal = 0;
+    const uniqueClients = new Set<string>();
+
+    const PAGE = 1000;
+    const ID_CHUNK = 100;
+
+    for (let i = 0; i < reminderIds.length; i += ID_CHUNK) {
+      const ids = reminderIds.slice(i, i + ID_CHUNK);
+      let offset = 0;
+      let keepFetching = true;
+      while (keepFetching) {
+        const { data: contacts, error } = await supabase
+          .from('reminder_contacts')
+          .select('phone, status, variables')
+          .in('reminder_id', ids)
+          .order('id')
+          .range(offset, offset + PAGE - 1);
+        if (error) throw error;
+
+        for (const c of contacts || []) {
+          const phone = String(c.phone ?? '').trim();
+          const digits = phone.replace(/\D/g, '');
+          if (digits) {
+            uniqueClients.add(digits.startsWith('51') && digits.length === 11 ? digits.slice(2) : digits);
+            if (isValidPhone(phone)) validNumbers++;
+            else invalidNumbers++;
+          }
+
+          const status = String(c.status || '').toLowerCase();
+          if (status === 'pending') pending++;
+          else if (status === 'failed') failed++;
+          else if (status === 'sent' || status === 'delivered' || status === 'read') delivered++;
+
+          const vars = (c.variables && typeof c.variables === 'object') ? c.variables : {};
+          const entries = Object.entries(vars);
+          const moneyEntry = entries.find(([k]) => MONEY_KEY.test(k));
+          if (moneyEntry) salesTotal += parseAmount(moneyEntry[1]);
+          const plateEntry = entries.find(([k, v]) => PLATE_KEY.test(k) && String(v ?? '').trim() !== '');
+          if (plateEntry) vehicles++;
+        }
+
+        if (!contacts || contacts.length < PAGE) keepFetching = false;
+        else offset += PAGE;
+      }
+    }
+
+    const totalContacts = validNumbers + invalidNumbers;
+    const scheduledReminders = reminderList.filter((r: any) => r.status === 'scheduled').length;
+
+    return {
+      validNumbers,
+      invalidNumbers,
+      totalContacts,
+      uniqueClients: uniqueClients.size,
+      pending,
+      delivered,
+      failed,
+      deliveryRate: totalContacts > 0 ? Math.round((delivered / totalContacts) * 10000) / 100 : 0,
+      totalReminders: reminderList.length,
+      scheduledReminders,
+      salesTotal: Math.round(salesTotal * 100) / 100,
+      vehicles,
+    };
   }
 
   async getReminder(reminderId: string, organizationId: string) {

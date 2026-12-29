@@ -212,20 +212,14 @@ const aiAssistant: FlowTemplate = {
   triggers: ['consulta', 'info', 'pregunta', 'ayuda', 'informacion'],
   icon: Smartphone,
   accent: 'from-rose-500 to-pink-600',
-  matchingStrategy: 'flexible',
-  reactivationTime: 30,
+  matchingStrategy: 'always',
+  reactivationTime: 1,
   nodes: [
     {
       id: nid('ai_assistant', 'trigger'),
       type: 'trigger',
       position: { x: 300, y: 40 },
-      data: { label: 'trigger', text: '', keywords: ['consulta', 'info', 'pregunta', 'ayuda', 'informacion'], matchingStrategy: 'flexible', reactivationTime: 30 },
-    },
-    {
-      id: nid('ai_assistant', 'bienvenida'),
-      type: 'text',
-      position: { x: 260, y: 220 },
-      data: { label: 'text', text: '¡Hola! Soy el asistente virtual. Puedo responder tus consultas al instante. 🤖' },
+      data: { label: 'trigger', text: '', keywords: [], matchingStrategy: 'always', reactivationTime: 1 },
     },
     {
       id: nid('ai_assistant', 'kb'),
@@ -234,7 +228,7 @@ const aiAssistant: FlowTemplate = {
       data: {
         label: 'knowledge_retrieval', text: '',
         knowledgeBaseId: '', knowledgeBaseName: 'Selecciona una base de conocimiento',
-        queryTemplate: '{{user_input}}', topK: 3, minSimilarity: 0.7,
+        queryTemplate: '{{message}}', topK: 3, minSimilarity: 0.7,
       },
     },
     {
@@ -243,25 +237,18 @@ const aiAssistant: FlowTemplate = {
       position: { x: 240, y: 600 },
       data: {
         label: 'llm', text: '',
-        provider: 'openai', model: 'gpt-4o',
-        systemPrompt: 'Eres el asistente virtual de la empresa. Responde con amabilidad y concisión usando el contexto disponible.',
-        userPrompt: '{{user_input}}', temperature: 0.7,
+        provider: 'gemini', model: 'gemini-3.8-flash',
+        systemPrompt: 'Eres el asistente virtual de la empresa. Responde con amabilidad y concisión usando SOLO el contexto proporcionado. Si el contexto no contiene la respuesta, di que un asesor te contactará. Máximo 3-4 líneas.',
+        userPrompt: '{{message}}', temperature: 0.5,
         autoHandoff: true, handoffThreshold: 0.6,
         handoffMessage: 'Un agente humano te atenderá en breve.',
+        fallbackMessage: 'Un momento, ya te atiende un asesor. 🙏',
       },
-    },
-    {
-      id: nid('ai_assistant', 'agente'),
-      type: 'handoff',
-      position: { x: 240, y: 800 },
-      data: { label: 'handoff', text: '', message: 'Solicité ayuda a un agente humano para resolver tu consulta. 🙌' },
     },
   ],
   edges: [
-    { id: 'e1', source: nid('ai_assistant', 'trigger'), target: nid('ai_assistant', 'bienvenida') },
-    { id: 'e2', source: nid('ai_assistant', 'bienvenida'), target: nid('ai_assistant', 'kb') },
+    { id: 'e1', source: nid('ai_assistant', 'trigger'), target: nid('ai_assistant', 'kb') },
     { id: 'e3', source: nid('ai_assistant', 'kb'), target: nid('ai_assistant', 'llm') },
-    { id: 'e4', source: nid('ai_assistant', 'llm'), target: nid('ai_assistant', 'agente') },
   ],
 };
 

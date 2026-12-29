@@ -493,7 +493,7 @@ export const Header = ({ onMenuClick }: HeaderProps) => {
         icon={<Palette className="w-5 h-5 text-accent-500" />}
         size="md"
       >
-        <div className="flex flex-col h-[580px]">
+        <div className="flex flex-col h-[min(580px,58dvh)] min-h-[280px]">
           {/* Tab bar */}
           <div className="flex gap-1 px-4 py-3 border-b border-slate-200 dark:border-slate-700/50 bg-slate-50/50 dark:bg-white/[0.02]">
             {[

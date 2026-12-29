@@ -9,6 +9,11 @@ import {
   isReportSource,
   reportFileName,
 } from './reports.service';
+import {
+  buildReconciliationWorkbook,
+  getReconciliationFilterOptions,
+  getReconciliationReport,
+} from './reconciliation.service';
 
 const router = express.Router();
 
@@ -35,6 +40,38 @@ router.get('/general', async (req: any, res) => {
 
     const report = await getGeneralReport(organizationId, source, req.query);
     if (req.query.format === 'xlsx') return sendWorkbook(res, buildGeneralWorkbook(report), reportFileName(report));
+    res.json(report);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.get('/reconciliation/filters', async (req: any, res) => {
+  try {
+    const organizationId = req.organizationId;
+    if (!organizationId) return res.status(404).json({ error: 'Organization not found' });
+    const options = await getReconciliationFilterOptions(organizationId);
+    res.json(options);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.get('/reconciliation', async (req: any, res) => {
+  try {
+    const organizationId = req.organizationId;
+    if (!organizationId) return res.status(404).json({ error: 'Organization not found' });
+    const report = await getReconciliationReport(organizationId, {
+      startDate: req.query.startDate ? String(req.query.startDate) : undefined,
+      endDate: req.query.endDate ? String(req.query.endDate) : undefined,
+      sedeId: req.query.sedeId ? String(req.query.sedeId) : undefined,
+      campaignId: req.query.campaignId ? String(req.query.campaignId) : undefined,
+      phone: req.query.phone ? String(req.query.phone) : undefined,
+    });
+    if (req.query.format === 'xlsx') {
+      const fileName = `conciliacion_antispam_${report.filters.startDate}_${report.filters.endDate}.xlsx`;
+      return sendWorkbook(res, buildReconciliationWorkbook(report), fileName);
+    }
     res.json(report);
   } catch (error) {
     sendError(res, error);

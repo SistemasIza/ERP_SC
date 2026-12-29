@@ -208,6 +208,47 @@ INSERT INTO public.flows (
   (uuid_generate_v4(), (SELECT id FROM public.organizations WHERE name = 'Sparktree Admin'), 'Flow Admin', 'Flow de ejemplo para administradores', 'draft', false, false, 'other', NOW(), NOW());
 
 -- ========================================
+-- TABLEROS ITV (números válidos, interacciones, ITV aprobado)
+-- ========================================
+CREATE TABLE IF NOT EXISTS public.itv_validations (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  contact_id uuid REFERENCES public.contacts(id) ON DELETE SET NULL,
+  phone_number text NOT NULL,
+  profile_name text,
+  is_valid_number boolean NOT NULL DEFAULT false,
+  number_invalid_reason text,
+  has_interacted boolean NOT NULL DEFAULT false,
+  interaction_excluded boolean NOT NULL DEFAULT false,
+  interaction_excluded_reason text,
+  interacted_at timestamp with time zone,
+  itv_status text NOT NULL DEFAULT 'pending'
+    CHECK (itv_status IN ('pending', 'passed', 'failed')),
+  itv_source text CHECK (itv_source IN ('counter', 'coupon', 'flow', 'manual')),
+  itv_coupon_code text,
+  itv_origin_answer text,
+  itv_validated_by uuid,
+  itv_validated_at timestamp with time zone,
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT unique_itv_org_phone UNIQUE (organization_id, phone_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_itv_validations_org ON public.itv_validations(organization_id);
+
+CREATE TABLE IF NOT EXISTS public.itv_public_links (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  token text NOT NULL UNIQUE,
+  name text,
+  is_active boolean NOT NULL DEFAULT true,
+  created_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT unique_itv_public_link_org UNIQUE (organization_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_itv_public_links_token ON public.itv_public_links(token);
+
+-- ========================================
 -- VERIFICACIÓN FINAL
 -- ========================================
 

@@ -96,6 +96,7 @@ router.get('/', async (req, res) => {
       `${contactJoin}(phone_number, profile_name, profile_picture, custom_attributes, bot_state)`,
       'assigned_agent:users!conversations_assigned_to_fkey(id, name, email, avatar_url)',
       'latest:messages(id, content, created_at)',
+      'last_inbound:messages(id, created_at)',
       `replied:messages!${repliedJoin}(id)`,
     ];
     if (filterStatus === 'unread') selectFields.push('unread:messages!inner(id)');
@@ -109,8 +110,11 @@ router.get('/', async (req, res) => {
         .order('id', { ascending: false })
         .order('created_at', { referencedTable: 'latest', ascending: false })
         .eq('replied.direction', 'inbound')
+        .eq('last_inbound.direction', 'inbound')
+        .order('created_at', { referencedTable: 'last_inbound', ascending: false })
         .limit(rowLimit)
         .limit(1, { referencedTable: 'latest' })
+        .limit(1, { referencedTable: 'last_inbound' })
         .limit(1, { referencedTable: 'replied' });
 
       if (conversationId) query = query.eq('id', conversationId);
@@ -233,6 +237,7 @@ router.get('/', async (req, res) => {
                    (displayPhone && displayPhone.length > 15)
         },
         lastMessageAt: conv.last_message_at,
+        lastInboundAt: conv.last_inbound?.[0]?.created_at || null,
         lastMessageContent: conv.latest?.[0]?.content || 'Sin mensajes',
         hasReplied: (conv.replied?.length || 0) > 0,
         channel: conv.platform_type || 'whatsapp',

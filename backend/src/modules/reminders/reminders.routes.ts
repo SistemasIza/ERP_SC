@@ -1,6 +1,6 @@
 import express from 'express';
-import * as XLSX from 'xlsx';
 import { remindersService } from './reminders.service';
+import { buildStandardReminderTemplate, buildDynamicReminderTemplate } from './excelTemplate';
 import { authenticateToken } from '../../core/middleware/auth';
 import { tenantMiddleware } from '../../shared/middleware/tenant.middleware';
 
@@ -10,50 +10,15 @@ const router = express.Router();
 router.use(authenticateToken);
 router.use(tenantMiddleware.use.bind(tenantMiddleware));
 
-// GET /api/reminders/template-excel - Descargar plantilla Excel limpia y editable
+// GET /api/reminders/template-excel - Descargar plantilla Excel limpia, con colores e instrucciones
 router.get('/template-excel', async (req: any, res: any) => {
   try {
-    const wb = XLSX.utils.book_new();
-
-    const headers = ['telefono', 'nombre_completo', 'placa', 'dni', 'fecha_revision', 'dias'];
-
-    // dias se calcula solo en Excel: días transcurridos desde fecha_revision (columna E)
-    // =SI(E2="";"";HOY()-E2) -> se guarda en inglés (=IF/ TODAY) y Excel lo muestra localizado.
-    // Fecha base = columna E (fecha_revision); resultado = número entero con formato General.
-    const formulaCell = (rowNumber: number, cachedValue: number) => ({
-      f: `=IF(E${rowNumber}="","",TODAY()-E${rowNumber})`,
-      t: 'n' as const,
-      v: cachedValue,
-      z: 'General',
-    });
-
-    const sampleData: any[][] = [
-      ['999888777', 'Juan Pérez García', 'ABC-123', '45678901', '15/08/2026', formulaCell(2, 37)],
-      ['999777666', 'María López Martínez', 'XYZ-456', '12345678', '20/08/2026', formulaCell(3, 32)],
-      ['999666555', 'Carlos Rodríguez Soto', 'DEF-789', '87654321', '25/08/2026', formulaCell(4, 27)],
-    ];
-
-    const wsData = [headers, ...sampleData];
-    const ws = XLSX.utils.aoa_to_sheet(wsData);
-
-    // Configurar anchos de columna amplios para fácil lectura y edición
-    ws['!cols'] = [
-      { wch: 18 },  // telefono
-      { wch: 28 },  // nombre_completo
-      { wch: 15 },  // placa
-      { wch: 15 },  // dni
-      { wch: 18 },  // fecha_revision
-      { wch: 12 },  // dias
-    ];
-
-    XLSX.utils.book_append_sheet(wb, ws, 'Contactos');
-
-    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    const buffer = await buildStandardReminderTemplate();
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename=plantilla_recordatorios.xlsx');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
-    res.send(Buffer.from(buffer));
+    res.send(buffer);
   } catch (err: any) {
     console.error('[Reminders] Error generating template:', err);
     res.status(500).json({ error: 'No se pudo generar la plantilla' });
@@ -68,40 +33,11 @@ router.post('/template-excel-dynamic', async (req: any, res: any) => {
       return res.status(400).json({ error: 'Se requiere un array de variables' });
     }
 
-    const wb = XLSX.utils.book_new();
-    const headers = ['telefono', ...variables];
-
-    const sampleRow1 = ['999888777', ...variables.map((v: string) => {
-      const lower = v.toLowerCase();
-      if (lower.includes('nom') || lower.includes('cli')) return 'Juan Pérez';
-      if (lower.includes('plac') || lower.includes('veh')) return 'ABC-123';
-      if (lower.includes('fec') || lower.includes('date')) return '15/08/2026';
-      if (lower.includes('dni') || lower.includes('doc')) return '45678901';
-      if (lower.includes('monto') || lower.includes('precio')) return '150.00';
-      return `Valor ${v}`;
-    })];
-
-    const sampleRow2 = ['999777666', ...variables.map((v: string) => {
-      const lower = v.toLowerCase();
-      if (lower.includes('nom') || lower.includes('cli')) return 'María López';
-      if (lower.includes('plac') || lower.includes('veh')) return 'XYZ-456';
-      if (lower.includes('fec') || lower.includes('date')) return '20/08/2026';
-      if (lower.includes('dni') || lower.includes('doc')) return '12345678';
-      if (lower.includes('monto') || lower.includes('precio')) return '150.00';
-      return `Valor ${v}`;
-    })];
-
-    const wsData = [headers, sampleRow1, sampleRow2];
-    const ws = XLSX.utils.aoa_to_sheet(wsData);
-    ws['!cols'] = headers.map((h: string) => ({ wch: Math.max(h.length + 8, 20) }));
-
-    XLSX.utils.book_append_sheet(wb, ws, 'Contactos');
-
-    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    const buffer = await buildDynamicReminderTemplate(variables, templateName);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=plantilla_${templateName || 'template'}.xlsx`);
     res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
-    res.send(Buffer.from(buffer));
+    res.send(buffer);
   } catch (err: any) {
     console.error('[Reminders] Error generating dynamic template:', err);
     res.status(500).json({ error: 'No se pudo generar la plantilla' });
@@ -153,6 +89,21 @@ router.get('/', async (req: any, res: any) => {
   } catch (err: any) {
     console.error('[Reminders] Error listing reminders:', err);
     res.status(500).json({ error: 'No se pudieron cargar los recordatorios' });
+  }
+});
+
+// GET /api/reminders/stats - Estadísticas globales para las cards del dashboard
+// (debe ir antes de /:id para que "stats" no se interprete como id)
+router.get('/stats', async (req: any, res: any) => {
+  try {
+    const orgId = req.organizationId;
+    if (!orgId) return res.status(404).json({ error: 'Organization not found' });
+
+    const stats = await remindersService.getStats(orgId);
+    res.json(stats);
+  } catch (err: any) {
+    console.error('[Reminders] Error getting stats:', err);
+    res.status(500).json({ error: 'No se pudieron cargar las estadísticas' });
   }
 });
 

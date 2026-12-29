@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, MessageSquare, Activity, Box, Zap, ChevronRight, UserPlus, LayoutDashboard, Play, Target, Wallet, Gift, BellRing } from 'lucide-react';
-import { getAnalytics, getDashboardAnalytics, getCrmDashboard, getOrders, getQuotes, getPromotions, getReminders } from '../../../services/api';
+import { Users, MessageSquare, Activity, Box, Zap, ChevronRight, UserPlus, LayoutDashboard, Play, Target, Wallet, Gift, BellRing, CheckCircle, ClipboardCheck, RefreshCw, ExternalLink } from 'lucide-react';
+import { getAnalytics, getDashboardAnalytics, getCrmDashboard, getOrders, getQuotes, getPromotions, getReminders, getItvDashboard, getItvRecords, syncItvRecords, type ItvBoard, type ItvRecord } from '../../../services/api';
 import { PageContainer } from '../../../components/layout/PageContainer';
 import { PageBody } from '../../../components/layout/PageBody';
 import { PageHeader } from '../../../components/layout/PageHeader';
@@ -16,6 +16,7 @@ import { AIInsights } from '../components/AIInsights';
 import { ActivityTimeline } from '../components/ActivityTimeline';
 import { MainChart } from '../components/MainChart';
 import { DashboardCard } from '../components/DashboardCard';
+import { ITVStatsCard } from '../components/ITVStatsCard';
 
 const formatCurrency = (value: number) =>
   value.toLocaleString('es-ES', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -43,6 +44,15 @@ export const Dashboard = () => {
     totalMessages: 0, messageTrend: 0, totalContacts: 0, contactTrend: 0,
     openConversations: 0, activeFlows: 0, completionRate: 0, avgResponseTime: 0,
   });
+  const [itvMetrics, setItvMetrics] = useState({
+    validNumbers: 0,
+    interactingCustomers: 0,
+    customersWithITV: 0
+  });
+  const [itvBoard, setItvBoard] = useState<ItvBoard>('valid');
+  const [itvRecords, setItvRecords] = useState<ItvRecord[]>([]);
+  const [itvLoading, setItvLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [sparklines, setSparklines] = useState<Record<string, number[]>>({});
   const [dashboardActivity, setDashboardActivity] = useState<any[]>([]);
   const [dashboardInsights, setDashboardInsights] = useState<any[]>([]);
@@ -91,8 +101,27 @@ export const Dashboard = () => {
             pipelineValue: crmData?.pipelineValue || crmData?.totalValue || 0,
             totalSpent: crmData?.totalSpent || 0
           });
+          
+          // Fallback: el endpoint CRM también expone los tableros
+          setItvMetrics({
+            validNumbers: crmData?.validNumbers || 0,
+            interactingCustomers: crmData?.interactingCustomers || 0,
+            customersWithITV: crmData?.customersWithITV || 0
+          });
         } catch (e) {
           console.error('Error fetching CRM metrics:', e);
+        }
+
+        // Tableros ITV desde su endpoint dedicado (datos reales de BD)
+        try {
+          const metrics = await getItvDashboard();
+          setItvMetrics({
+            validNumbers: metrics.validNumbers || 0,
+            interactingCustomers: metrics.interactingCustomers || 0,
+            customersWithITV: metrics.customersWithITV || 0,
+          });
+        } catch (e) {
+          console.warn('No se pudieron cargar los tableros CITV:', e);
         }
 
         try {
@@ -131,6 +160,44 @@ export const Dashboard = () => {
 
     return () => clearInterval(insightsInterval);
   }, [selectedTimeRange]);
+
+  // Registros del tablero ITV seleccionado (siempre desde la BD)
+  useEffect(() => {
+    let cancelled = false;
+    const loadBoard = async () => {
+      setItvLoading(true);
+      try {
+        const result = await getItvRecords({ board: itvBoard, limit: 50 });
+        if (!cancelled) setItvRecords(result.records || []);
+      } catch (e) {
+        if (!cancelled) setItvRecords([]);
+      } finally {
+        if (!cancelled) setItvLoading(false);
+      }
+    };
+    loadBoard();
+    return () => { cancelled = true; };
+  }, [itvBoard]);
+
+  const handleSyncItv = async () => {
+    setSyncing(true);
+    try {
+      const result = await syncItvRecords();
+      const metrics = await getItvDashboard();
+      setItvMetrics({
+        validNumbers: metrics.validNumbers || 0,
+        interactingCustomers: metrics.interactingCustomers || 0,
+        customersWithITV: metrics.customersWithITV || 0,
+      });
+      const refreshed = await getItvRecords({ board: itvBoard, limit: 50 });
+      setItvRecords(refreshed.records || []);
+      console.info(`[CITV] ${result.synced} números válidos sincronizados, ${result.skippedFake} números fake descartados`);
+    } catch (e) {
+      console.error('Error al sincronizar tableros CITV:', e);
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const handleRangeChange = (range: string) => {
     setSelectedTimeRange(range);
@@ -180,9 +247,10 @@ export const Dashboard = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
             <MetricCard
               title="Clientes"
-              value={dashboardStats.totalContacts.toLocaleString()}
+              value={itvMetrics.validNumbers.toLocaleString()}
               icon={<Users className="w-5 h-5" />}
-              sparkline={sparklines.contacts || [0]}
+              trend={{ value: 0, label: 'números válidos en BD (sin fakes)', direction: 'neutral' }}
+              sparkline={sparklines.contacts?.length ? sparklines.contacts : [itvMetrics.validNumbers]}
               delay={0.1}
             />
             <MetricCard
@@ -210,6 +278,131 @@ export const Dashboard = () => {
               delay={0.4}
             />
           </div>
+
+          {/* ITV Metrics Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <ITVStatsCard
+              title="Números Válidos"
+              value={itvMetrics.validNumbers.toLocaleString()}
+              icon={<CheckCircle className="w-5 h-5" />}
+              trend={{ value: 0, label: 'sin números falsos', direction: 'neutral' }}
+              sparkline={[itvMetrics.validNumbers]}
+              delay={0.5}
+              status="valid"
+            />
+            <ITVStatsCard
+              title="Clientes Interactuantes"
+              value={itvMetrics.interactingCustomers.toLocaleString()}
+              icon={<MessageSquare className="w-5 h-5" />}
+              trend={{ value: 0, label: 'que responden mensajes', direction: 'neutral' }}
+              sparkline={[itvMetrics.interactingCustomers]}
+              delay={0.6}
+              status="warning"
+            />
+            <ITVStatsCard
+              title="Clientes con CITV"
+              value={itvMetrics.customersWithITV.toLocaleString()}
+              icon={<ClipboardCheck className="w-5 h-5" />}
+              trend={{ value: 0, label: 'que pasaron su CITV', direction: 'neutral' }}
+              sparkline={[itvMetrics.customersWithITV]}
+              delay={0.7}
+              status="valid"
+            />
+          </div>
+
+          {/* Tableros ITV — datos reales de la base de datos */}
+          <DashboardCard
+            title="Tableros CITV"
+            icon={<ClipboardCheck className="w-4 h-4" />}
+            transition={{ delay: 0.75, duration: 0.4 }}
+          >
+            <div className="mt-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex flex-wrap gap-2">
+                  {([
+                    { id: 'valid' as ItvBoard, label: 'Números válidos' },
+                    { id: 'interactions' as ItvBoard, label: 'Clientes que interactúan' },
+                    { id: 'itv' as ItvBoard, label: 'Clientes que pasaron CITV' },
+                  ]).map((tab) => (
+                    <button
+                      key={tab.id}
+                      onClick={() => setItvBoard(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        itvBoard === tab.id
+                          ? 'bg-primary-500 text-white'
+                          : 'bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-white/10'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={handleSyncItv}
+                    disabled={syncing}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                    {syncing ? 'Sincronizando…' : 'Sincronizar desde BD'}
+                  </button>
+                  <button
+                    onClick={() => navigate('/citv')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary-500 text-white hover:bg-primary-600"
+                  >
+                    Gestionar tableros <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-100 dark:border-white/5">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-white/5 text-left text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      <th className="px-4 py-3">Teléfono</th>
+                      <th className="px-4 py-3">Cliente</th>
+                      <th className="px-4 py-3">Detalle</th>
+                      <th className="px-4 py-3">Fecha</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                    {itvLoading ? (
+                      <tr><td colSpan={4} className="px-4 py-8 text-center text-slate-400">Cargando…</td></tr>
+                    ) : itvRecords.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
+                          Sin registros. Sincroniza desde la base de datos para cargar los números válidos.
+                        </td>
+                      </tr>
+                    ) : (
+                      itvRecords.map((record) => (
+                        <tr key={record.id} className="hover:bg-slate-50/60 dark:hover:bg-white/5">
+                          <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-200 tabular-nums">
+                            {record.phone_number}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                            {record.profile_name || '—'}
+                          </td>
+                          <td className="px-4 py-3 text-slate-500 dark:text-slate-400 text-xs">
+                            {itvBoard === 'interactions'
+                              ? (record.interaction_excluded_reason || 'Respondió el mensaje')
+                              : itvBoard === 'itv'
+                                ? `${record.itv_status === 'passed' ? 'CITV aprobado' : record.itv_status === 'failed' ? 'CITV rechazado' : 'Pendiente'}${record.itv_coupon_code ? ` · Cupón ${record.itv_coupon_code}` : ''}${record.itv_origin_answer ? ` · ${record.itv_origin_answer}` : ''}`
+                                : (record.number_invalid_reason || 'Número válido')}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-400 tabular-nums">
+                            {record.interacted_at || record.itv_validated_at || record.created_at
+                              ? new Date(record.interacted_at || record.itv_validated_at || record.created_at).toLocaleDateString('es-ES')
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </DashboardCard>
 
           {/* Main Chart */}
           <MainChart

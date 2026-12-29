@@ -14,6 +14,7 @@ import { AnimatedButton } from '../../../components/ui/AnimatedButton';
 import { Modal } from '../../../components/ui/Modal';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { useNotifications } from '../../../contexts/NotificationContext';
+import { ResponseWindowBanner, ResponseWindowChip } from '../components/ResponseWindow24h';
 
 const CONVERSATIONS_PAGE_SIZE = 30;
 const MAX_CONVERSATIONS = 200;
@@ -471,6 +472,7 @@ export const Conversations = () => {
       const newHash = JSON.stringify(page.map((conversation: any) => [
         conversation._id,
         conversation.lastMessageAt,
+        conversation.lastInboundAt,
         conversation.lastMessageContent,
         conversation.unreadCount,
         conversation.hasReplied,
@@ -2289,6 +2291,7 @@ export const Conversations = () => {
                         <BellOff className="w-3 h-3 text-gray-400 dark:text-gray-500" />
                       )}
                       {formatTime(conv.lastMessageAt)}
+                      <ResponseWindowChip lastInboundAt={conv.lastInboundAt} />
                     </span>
                   </div>
 
@@ -2453,6 +2456,8 @@ export const Conversations = () => {
                         const { prefix, number } = formatPhoneNumber(realPhone);
                         return prefix && number ? `${prefix} ${number}` : number || realPhone || 'Sin número guardado';
                       })()}</span>
+
+                      <ResponseWindowBanner lastInboundAt={selectedConv.lastInboundAt} />
 
                       <div className="mt-2 flex items-center gap-1.5 flex-wrap">
                         <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-gray-400">

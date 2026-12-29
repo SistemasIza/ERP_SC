@@ -46,6 +46,27 @@ Este proyecto implementa una arquitectura **multitenant** que permite a múltipl
 - Datos agregados por fecha
 - KPIs: mensajes, contactos, satisfacción, etc.
 
+### 9. **Tableros ITV** (`itv_validations`, `itv_public_links`)
+- `itv_validations`: **solo números válidos** (los números fake se descartan al sincronizar)
+- `is_valid_number`: número real vs. fake
+- `has_interacted` / `interaction_excluded`: clientes que respondieron al mensaje
+  (se excluye a quienes dicen que no son la persona de contacto)
+- `itv_status`: `pending` | `passed` | `failed`, alimentado por el **counter** o el **cupón del CRM**
+- `itv_public_links`: token por organización para que **usuarios externos** consulten el listado
+
+Para aplicar la migración en una instalación existente:
+```bash
+psql -U your_user -d sparktree_saas -f database/migrations/009_itv_validations.sql
+```
+
+Endpoints relacionados:
+- `GET /api/itv/dashboard` — contadores de los 3 tableros
+- `GET /api/itv/records?board=valid|interactions|itv` — listados
+- `POST /api/itv/sync` — sincroniza desde contactos/mensajes reales
+- `POST/PUT/DELETE /api/itv/records` — alta/edición desde el counter
+- `GET /api/itv/public-link` — enlace público por organización
+- `GET /api/public-itv/:token/records?phone=` — consulta pública (sin sesión)
+
 ## 🔐 Seguridad y Aislamiento
 
 ### ✅ **Multitenant Seguro**

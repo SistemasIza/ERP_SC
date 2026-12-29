@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { PageHeader } from '../../../components/layout/PageHeader';
 import { PageBody } from '../../../components/layout/PageBody';
-import { Settings as SettingsIcon, Save, CheckCircle, User, Lock, Bell, Globe, Volume2, MonitorSmartphone } from 'lucide-react';
+import { Settings as SettingsIcon, Save, CheckCircle, User, Lock, Bell, Globe, Volume2, MonitorSmartphone, Brain } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Dropdown } from '../../../components/ui/Dropdown';
 import { useNotifications } from '../../../contexts/NotificationContext';
 import api from '../../../services/api';
@@ -215,6 +216,25 @@ export const Settings = () => {
                   Autenticación en 2 Pasos
                 </button>
               </div>
+            </div>
+
+            {/* Inteligencia Artificial */}
+            <div className="bg-white dark:bg-dark-card/50 rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-gray-800/50">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="p-2 bg-violet-500/10 rounded-lg text-violet-500">
+                  <Brain size={20} />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">Inteligencia Artificial</h3>
+                  <p className="text-xs text-slate-500">Configura las API Keys de los proveedores LLM (OpenAI, DeepSeek, Gemini, Anthropic)</p>
+                </div>
+              </div>
+              <Link
+                to="/ai/providers"
+                className="w-full py-3 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl font-bold text-sm uppercase tracking-widest hover:opacity-90 transition-opacity text-center block"
+              >
+                Gestionar Proveedores IA
+              </Link>
             </div>
 
             {/* Notificaciones */}

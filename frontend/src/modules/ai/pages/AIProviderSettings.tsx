@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Brain, Check, X, Eye, EyeOff, Trash2, RefreshCw, AlertTriangle, Settings2 } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Brain, Check, X, Eye, EyeOff, Trash2, RefreshCw, AlertTriangle, Settings2, Sparkles, Zap } from 'lucide-react';
 import { Loader } from '../../../components/ui/Loader';
 import { SiOpenai, SiAnthropic } from 'react-icons/si';
 import { PageHeader } from '../../../components/layout/PageHeader';
@@ -9,8 +9,9 @@ import { HeaderButton } from '../../../components/ui/HeaderButton';
 import { CountBadge } from '../../../components/ui/CountBadge';
 import { cn } from '../../../utils/cn';
 import { Dropdown } from '../../../components/ui/Dropdown';
+import { getAIProviders, saveAIProvider, deleteAIProvider, testAIProvider } from '../../../services/api';
 
-type LLMProvider = 'openai' | 'anthropic' | 'llama';
+type LLMProvider = 'openai' | 'anthropic' | 'deepseek' | 'gemini' | 'llama';
 
 interface ProviderState {
   provider: LLMProvider;
@@ -50,7 +51,7 @@ const providerMeta: Record<LLMProvider, {
     icon: SiOpenai,
     gradient: 'from-emerald-500 to-teal-600',
     shadow: 'shadow-emerald-500/20',
-    models: ['gpt-4o', 'gpt-4-turbo', 'gpt-4', 'gpt-3.5-turbo'],
+    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'],
   },
   anthropic: {
     name: 'Anthropic',
@@ -58,6 +59,20 @@ const providerMeta: Record<LLMProvider, {
     gradient: 'from-orange-500 to-amber-600',
     shadow: 'shadow-orange-500/20',
     models: ['claude-3-opus', 'claude-3-sonnet', 'claude-3-haiku'],
+  },
+  deepseek: {
+    name: 'DeepSeek',
+    icon: Zap,
+    gradient: 'from-indigo-500 to-blue-600',
+    shadow: 'shadow-indigo-500/20',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+  },
+  gemini: {
+    name: 'Google Gemini',
+    icon: Sparkles,
+    gradient: 'from-sky-500 to-cyan-600',
+    shadow: 'shadow-sky-500/20',
+    models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-2.5-flash-lite'],
   },
   llama: {
     name: 'Llama (Meta)',
@@ -68,20 +83,15 @@ const providerMeta: Record<LLMProvider, {
   },
 };
 
-const LS_KEY = 'sparkbot_ai_providers';
-
-const loadSaved = (): Record<string, ProviderState> => {
-  try {
-    const raw = localStorage.getItem(LS_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch { return {}; }
-};
-
 const defaultModelFor = (p: LLMProvider) =>
-  p === 'openai' ? 'gpt-4o' : p === 'anthropic' ? 'claude-3-sonnet' : 'llama-3.3-70b';
+  p === 'openai' ? 'gpt-4o' : p === 'anthropic' ? 'claude-3-sonnet' : p === 'deepseek' ? 'deepseek-chat' : p === 'gemini' ? 'gemini-3.8-flash' : 'llama-3.3-70b';
 
 const defaultBaseUrlFor = (p: LLMProvider) =>
-  p === 'openai' ? 'https://api.openai.com/v1' : p === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.groq.com/openai/v1';
+  p === 'openai' ? 'https://api.openai.com/v1'
+  : p === 'anthropic' ? 'https://api.anthropic.com'
+  : p === 'deepseek' ? 'https://api.deepseek.com'
+  : p === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta/openai/'
+  : 'https://api.groq.com/openai/v1';
 
 const initialProvider = (provider: LLMProvider): ProviderState => ({
   provider,
@@ -95,28 +105,44 @@ const initialProvider = (provider: LLMProvider): ProviderState => ({
   testMessage: '',
 });
 
-export const AIProviderSettings = () => {
-  const saved = loadSaved();
+const ALL_PROVIDERS: LLMProvider[] = ['openai', 'anthropic', 'deepseek', 'gemini', 'llama'];
 
-  const [providers, setProviders] = useState<Record<string, ProviderState>>(() => ({
-    openai: saved.openai || initialProvider('openai'),
-    anthropic: saved.anthropic || initialProvider('anthropic'),
-    llama: saved.llama || initialProvider('llama'),
-  }));
+export const AIProviderSettings = () => {
+  const [providers, setProviders] = useState<Record<string, ProviderState>>(() =>
+    Object.fromEntries(ALL_PROVIDERS.map(p => [p, initialProvider(p)]))
+  );
+  const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<LLMProvider | null>(null);
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState<LLMProvider | null>(null);
   const [globalError, setGlobalError] = useState('');
 
-  const persist = (updated: Record<string, ProviderState>) => {
-    try {
-      const clean: Record<string, any> = {};
-      for (const [k, v] of Object.entries(updated)) {
-        clean[k] = { ...v };
-      }
-      localStorage.setItem(LS_KEY, JSON.stringify(clean));
-    } catch {}
-  };
+  useEffect(() => {
+    getAIProviders()
+      .then((list: any[]) => {
+        if (!Array.isArray(list)) return;
+        setProviders(prev => {
+          const next = { ...prev };
+          for (const item of list) {
+            const p = item.provider as LLMProvider;
+            if (!next[p]) continue;
+            next[p] = {
+              ...next[p],
+              apiKey: item.apiKey || '',
+              defaultModel: item.model || next[p].defaultModel,
+              baseUrl: item.baseUrl || next[p].baseUrl,
+              configured: !!item.configured,
+            };
+          }
+          return next;
+        });
+      })
+      .catch(err => {
+        console.error('Error cargando proveedores IA:', err);
+        setGlobalError('No se pudieron cargar los proveedores IA. Verifica la conexión con el servidor.');
+      })
+      .finally(() => setLoading(false));
+  }, []);
 
   const updateProvider = (provider: LLMProvider, patch: Partial<ProviderState>) => {
     setProviders(prev => {
@@ -129,20 +155,23 @@ export const AIProviderSettings = () => {
     setSaving(provider);
     setGlobalError('');
     const p = providers[provider];
-    if (!p.apiKey.trim()) {
+    const isMasked = p.apiKey.includes('...');
+    if (!p.apiKey.trim() || (isMasked && !p.configured)) {
       setGlobalError(`La API Key de ${providerMeta[provider].name} es requerida.`);
       setSaving(null);
       return;
     }
     try {
-      // TODO: reemplazar con llamada real a POST /api/ai/providers
-      // await registerAIProvider(user?.tenantId, provider, { provider, apiKey: p.apiKey, defaultModel: p.defaultModel, baseUrl: p.baseUrl, organizationId: p.organizationId });
-      await new Promise(r => setTimeout(r, 600));
+      await saveAIProvider({
+        provider,
+        apiKey: p.apiKey,
+        model: p.defaultModel,
+        baseUrl: p.baseUrl,
+      });
       updateProvider(provider, { configured: true, testResult: 'idle', testMessage: '' });
-      persist({ ...providers, [provider]: { ...providers[provider], configured: true } });
       setEditing(null);
-    } catch (err) {
-      setGlobalError(`Error al guardar configuración de ${providerMeta[provider].name}.`);
+    } catch (err: any) {
+      setGlobalError(err?.response?.data?.error || `Error al guardar configuración de ${providerMeta[provider].name}.`);
     }
     setSaving(null);
   };
@@ -151,17 +180,11 @@ export const AIProviderSettings = () => {
     setSaving(provider);
     setGlobalError('');
     try {
-      // TODO: reemplazar con llamada real a DELETE /api/ai/providers/:tenantId/:provider
-      // await removeAIProvider(user?.tenantId, provider);
-      await new Promise(r => setTimeout(r, 300));
-      setProviders(prev => {
-        const next = { ...prev, [provider]: initialProvider(provider) };
-        persist(next);
-        return next;
-      });
+      await deleteAIProvider(provider);
+      setProviders(prev => ({ ...prev, [provider]: initialProvider(provider) }));
       setEditing(null);
-    } catch (err) {
-      setGlobalError(`Error al eliminar configuración de ${providerMeta[provider].name}.`);
+    } catch (err: any) {
+      setGlobalError(err?.response?.data?.error || `Error al eliminar configuración de ${providerMeta[provider].name}.`);
     }
     setSaving(null);
   };
@@ -169,12 +192,11 @@ export const AIProviderSettings = () => {
   const handleTest = async (provider: LLMProvider) => {
     updateProvider(provider, { testing: true, testResult: 'idle', testMessage: '' });
     try {
-      // TODO: reemplazar con llamada real a POST /api/ai/providers/:tenantId/:provider/test
-      // await testAIProvider(user?.tenantId, provider);
-      await new Promise(r => setTimeout(r, 1500));
-      updateProvider(provider, { testing: false, testResult: 'success', testMessage: 'Conexión exitosa. Modelo responde correctamente.' });
-    } catch (err) {
-      updateProvider(provider, { testing: false, testResult: 'error', testMessage: 'Error de conexión. Verifica la API Key e intenta de nuevo.' });
+      const res = await testAIProvider(provider);
+      updateProvider(provider, { testing: false, testResult: 'success', testMessage: res?.message || 'Conexión exitosa.' });
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.response?.data?.error || 'Error de conexión. Verifica la API Key e intenta de nuevo.';
+      updateProvider(provider, { testing: false, testResult: 'error', testMessage: msg });
     }
   };
 
@@ -215,12 +237,17 @@ export const AIProviderSettings = () => {
             <div>
               <p className="text-xs font-bold text-slate-900 dark:text-white mb-1">Configuración de Proveedores LLM</p>
               <p className="text-xs text-slate-500 leading-relaxed">
-                Conecta OpenAI o Anthropic para usar LLMs. API Keys cifradas y exclusivas para tu tenant.
+                Conecta OpenAI, Anthropic, DeepSeek o Gemini para usar LLMs en tus flujos. API Keys cifradas y exclusivas para tu organización.
               </p>
             </div>
           </div>
 
           {/* Provider cards */}
+          {loading ? (
+            <div className="flex items-center justify-center py-16">
+              <Loader size="md" />
+            </div>
+          ) : (
           <div id="provider-cards" className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {(Object.entries(providerMeta) as [LLMProvider, typeof providerMeta['openai']][]).map(([key, meta]) => {
               const prov = providers[key];
@@ -267,7 +294,7 @@ export const AIProviderSettings = () => {
                           <div className="p-3 bg-slate-50 dark:bg-slate-800/30 rounded-xl border border-slate-100 dark:border-slate-700/30">
                             <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1">API Key</p>
                             <p className="text-sm font-bold text-slate-900 dark:text-white font-mono">
-                              {'•'.repeat(20)}{prov.apiKey.slice(-4)}
+                              {prov.apiKey || '••••••••••••••••••••'}
                             </p>
                           </div>
                         </div>
@@ -308,7 +335,13 @@ export const AIProviderSettings = () => {
                               type={showKey[key] ? 'text' : 'password'}
                               value={prov.apiKey}
                               onChange={e => updateProvider(key, { apiKey: e.target.value })}
-                              placeholder={key === 'openai' ? 'sk-...' : 'sk-ant-...'}
+                              placeholder={
+                                key === 'openai' ? 'sk-...'
+                                : key === 'anthropic' ? 'sk-ant-...'
+                                : key === 'deepseek' ? 'sk-...'
+                                : key === 'gemini' ? 'AIza...'
+                                : 'gsk_...'
+                              }
                               className="w-full h-10 pl-3.5 pr-10 bg-white dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-accent-500/20 focus:border-accent-500 transition-all placeholder:text-slate-400 font-mono"
                             />
                             <button onClick={() => setShowKey(prev => ({ ...prev, [key]: !prev[key] }))}
@@ -380,6 +413,7 @@ export const AIProviderSettings = () => {
               );
             })}
           </div>
+          )}
 
           <p className="text-[10px] text-slate-400 text-center">
             Las credenciales se almacenan de forma segura y solo se usan para tu organización.

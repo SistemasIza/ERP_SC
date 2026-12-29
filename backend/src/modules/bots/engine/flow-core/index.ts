@@ -1,3 +1,5 @@
+import { loadConversationHistory, getConversationProvider, contextualizeKnowledgeQuery, CONVERSATION_INSTRUCTIONS, ConversationTurn } from '../../../../knowledge/conversation-context';
+import { RAG_INSTRUCTIONS, RAG_HANDOFF_INSTRUCTIONS, RAG_NO_ANSWER } from '../../../../knowledge/rag-prompts';
 import WhatsAppService from '../../../integrations/whatsappService';
 import { supabase } from '../../../../core/config/supabase';
 import axios from 'axios';
@@ -5,6 +7,7 @@ import { executeRAGNode } from '../../../../automation/nodes/knowledge/rag.node'
 import { publishMessageChange } from '../../../chat/messageEvents';
 import { insertMessage } from '../../../../core/utils/messageInsert';
 import { resolveFlowMediaUrl } from '../../../system/mediaService';
+import { createProviderInstance } from '../../../../ai/providerFactory';
 
 const PHONE_VAR_KEYWORDS = ['telefono', 'phone', 'celular'];
 
@@ -90,6 +93,15 @@ async function handleIncomingMessageInternal(
   waService: any, // Pass the service instance (Cloud or QR)
   preloadedFlow?: any // Pass a specific flow if one is already resolved
 ) {
+
+  const historyCutoff = new Date().toISOString();
+  let conversationHistory: Promise<ConversationTurn[]> | undefined;
+  const getHistory = () => conversationHistory ??= loadConversationHistory({
+    ...organizationConfig,
+    currentMessageId: message?.id || message?.key?.id,
+    currentText: String(message?.text?.body || message?.text || message?.content || ''),
+    before: historyCutoff,
+  });
 
   // Fetch contact to get stored JID if available
   const { data: contactData } = await supabase
@@ -281,6 +293,7 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
   // historial de "Volver" y estados pendientes, y re-ejecuta el nodo trigger
   // (menú principal) sin importar en qué punto esté el contacto.
   const goHome = async (flow: any) => {
+    if ((contactData as any)?.custom_attributes) delete (contactData as any).custom_attributes.ai_session;
     await setFlowHistory([]);
     await clearConfirmationState();
     const triggerNode = (flow.nodes || []).find((n: any) => n.type === 'trigger') || (flow.nodes && flow.nodes[0]);
@@ -334,6 +347,14 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
 
   const executeNode = async (flow: any, nodeId: string) => {
     let currentNodeId: string | null = nodeId;
+    let ragEntryNode: any = null;
+    let currentRag: { context: string; sources: unknown[]; query: string; failed?: boolean } | undefined;
+    // El contexto recuperado pertenece exclusivamente a esta ejecución.
+    const initialAttrs = { ...((contactData as any)?.custom_attributes || {}) };
+    delete initialAttrs.rag_context;
+    delete initialAttrs.rag_sources;
+    delete initialAttrs.rag_query;
+    (contactData as any).custom_attributes = initialAttrs;
     let flowOutcome: 'waiting' | 'completed' | 'handoff' | null = null;
 
     while (currentNodeId) {
@@ -507,7 +528,7 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
       } else if (node.type === 'capture' || node.type === 'capture_phone') {
         const question = node.data?.question || (node.type === 'capture_phone' ? 'Por favor, ingresa tu número de celular:' : '?');
         const res = await waService.sendTextMessage(senderPhone, question, { jid: contactJid });
-        await saveOutgoingMessage('capture', node.data?.question, res);
+        await saveOutgoingMessage('text', question, res);
         await supabase
           .from('contacts')
           .update({ bot_state: `capture_${currentNodeId}` })
@@ -574,11 +595,180 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
       } else if (node.type === 'delay') {
         const waitTime = (node.data?.delaySeconds || 3) * 1000;
         await new Promise(resolve => setTimeout(resolve, waitTime));
-      } else if (node.type === 'knowledge_retrieval') {
+      } else if (node.type === 'llm') {
+        // Nodo IA: genera una respuesta con el proveedor configurado en
+        // ai_provider_configs (OpenAI, Anthropic, DeepSeek, Gemini, etc.).
+        // Interpola {{message}}, {{nombre}}, {{telefono}} y cualquier variable
+        // capturada. Si un nodo knowledge_retrieval previo guardó rag_context,
+        // se inyecta automáticamente como contexto de la base de conocimiento.
+        const orgId = organizationConfig.organizationId;
+        const wantedProvider = node.data?.provider;
+        let llmCfg: any = null;
         try {
-          // Extract query from message
-          const query = message?.text?.body || message?.content || '';
-          console.log(`[Flow Engine] Executing RAG node for query: "${query}"`);
+          if (orgId) llmCfg = await getConversationProvider(orgId, wantedProvider);
+        } catch (error) { console.error('[Flow Engine] Provider configuration failed:', error); }
+
+        const sendFallback = async () => {
+          await supabase.from('contacts').update({ bot_state: 'handoff' })
+            .eq('id', organizationConfig.contactId).eq('organization_id', orgId);
+          flowOutcome = 'handoff';
+          const fallbackMsg = node.data?.fallbackMessage
+            || 'Un momento, ya te atiende un asesor. 🙏';
+          try {
+            const res = await waService.sendTextMessage(senderPhone, fallbackMsg, { jid: contactJid });
+            await saveOutgoingMessage('text', fallbackMsg, res);
+          } catch (fbErr) {
+            console.error('[Flow Engine] ERROR sending LLM fallback:', fbErr);
+          }
+        };
+
+        if (!llmCfg) {
+          console.warn(`[Flow Engine] Nodo LLM sin proveedor configurado (provider=${wantedProvider}, org=${orgId}). Enviando mensaje de respaldo.`);
+          await sendFallback();
+        } else {
+          try {
+            const attrs = (contactData as any)?.custom_attributes || {};
+            const incomingText = message?.text?.body || message?.text || message?.content || '';
+            const vars: Record<string, string> = {
+              ...Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, String(v ?? '')])),
+              message: String(incomingText),
+              user_input: String(incomingText),
+              nombre: (contactData as any)?.profile_name || senderPhone || '',
+              telefono: (contactData as any)?.phone_number || senderPhone || '',
+            };
+            const interpolate = (tpl: string) =>
+              (tpl || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (m, k) => vars[k] ?? m);
+
+            let systemPrompt = interpolate(node.data?.systemPrompt || 'Eres un asistente útil.');
+            let userPrompt = interpolate(node.data?.userPrompt || '{{message}}');
+
+            // Contexto de la base de conocimiento (nodo knowledge_retrieval previo)
+            const ragContext = currentRag?.context;
+            if (ragContext && !userPrompt.includes(ragContext) && !systemPrompt.includes(ragContext)) {
+              userPrompt += `\n\nContexto de la base de conocimiento:\n${ragContext}`;
+            }
+
+            const history = await getHistory();
+            systemPrompt += '\n\n' + CONVERSATION_INSTRUCTIONS;
+            if (currentRag) {
+              systemPrompt += '\n\n' + RAG_INSTRUCTIONS;
+              userPrompt += '\n\nConsulta interpretada para la búsqueda: ' + currentRag.query;
+            }
+            if (node.data?.autoHandoff) systemPrompt += '\n' + RAG_HANDOFF_INSTRUCTIONS;
+            if (currentRag?.failed) throw new Error('La recuperación de conocimiento falló');
+
+            const provider = createProviderInstance(llmCfg.provider, {
+              provider: llmCfg.provider,
+              apiKey: llmCfg.api_key,
+              defaultModel: llmCfg.default_model,
+              baseUrl: llmCfg.base_url || undefined,
+              maxRetries: 2,
+              timeout: 30000,
+            });
+
+            const llmResponse = currentRag && currentRag.sources.length === 0
+              ? { content: node.data?.autoHandoff ? 'DERIVAR' : RAG_NO_ANSWER }
+              : await provider.generateCompletion({
+              provider: llmCfg.provider,
+              model: node.data?.model || llmCfg.default_model,
+              messages: [
+                { role: 'system', content: systemPrompt },
+                ...history,
+                { role: 'user', content: userPrompt },
+              ],
+              temperature: node.data?.temperature ?? 0.7,
+              maxTokens: node.data?.maxTokens || 800,
+            });
+
+            const reply = (llmResponse.content || '').trim();
+
+            if (!reply) {
+              console.warn('[Flow Engine] LLM devolvió respuesta vacía. Enviando respaldo.');
+              await sendFallback();
+            } else if (node.data?.autoHandoff && /^DERIVAR\b/i.test(reply)) {
+              const handoffMsg = node.data?.handoffMessage
+                || 'No tengo suficiente información para ayudarte con eso. Te comunico con un asesor. 🙋';
+              try {
+                const res = await waService.sendTextMessage(senderPhone, handoffMsg, { jid: contactJid });
+                await saveOutgoingMessage('text', handoffMsg, res);
+              } catch (hErr) {
+                console.error('[Flow Engine] ERROR sending LLM handoff message:', hErr);
+              }
+              await supabase
+                .from('contacts')
+                .update({
+                  bot_state: 'handoff',
+                  custom_attributes: { ...attrs, handoff_alert: { at: new Date().toISOString(), reason: 'llm_low_confidence' } },
+                })
+                .eq('id', organizationConfig.contactId)
+                .eq('organization_id', organizationConfig.organizationId);
+              flowOutcome = 'handoff';
+              break;
+            } else {
+              // Guardar la respuesta de la IA como variable para nodos posteriores
+              const queryVariable = ragEntryNode?.data?.queryTemplate?.match(/^\{\{\s*(\w+)\s*\}\}$/)?.[1];
+              const newAttrs = { ...attrs, ai_response: reply,
+                ...(ragEntryNode ? { ai_session: {
+                  flowId: flow.id, conversationId: organizationConfig.conversationId,
+                  entryNodeId: ragEntryNode.id,
+                  queryVariable: queryVariable && !['message', 'user_input'].includes(queryVariable) ? queryVariable : null,
+                } } : {}),
+              };
+              await supabase
+                .from('contacts')
+                .update({ custom_attributes: newAttrs })
+                .eq('id', organizationConfig.contactId)
+                .eq('organization_id', organizationConfig.organizationId);
+              (contactData as any).custom_attributes = newAttrs;
+
+              try {
+                const res = await waService.sendTextMessage(senderPhone, reply, { jid: contactJid });
+                await saveOutgoingMessage('text', reply, res);
+              } catch (sendErr) {
+                console.error('[Flow Engine] ERROR sending LLM reply:', sendErr);
+              }
+            }
+          } catch (llmErr: any) {
+            console.error(`[Flow Engine] ERROR en nodo LLM (provider=${llmCfg.provider}):`, llmErr?.message || llmErr);
+            await sendFallback();
+          }
+        }
+        if (flowOutcome === 'handoff') break;
+      } else if (node.type === 'knowledge_retrieval') {
+        currentRag = { context: '', sources: [], query: '', failed: true };
+        try {
+          // Query: si el nodo define queryTemplate se interpola; si no, se usa
+          // el texto del mensaje entrante.
+          const attrsForQuery = (contactData as any)?.custom_attributes || {};
+          const queryVars: Record<string, string> = {
+            ...Object.fromEntries(Object.entries(attrsForQuery).map(([k, v]) => [k, String(v ?? '')])),
+            message: String(message?.text?.body || message?.text || message?.content || ''),
+            user_input: String(message?.text?.body || message?.text || message?.content || ''),
+            nombre: (contactData as any)?.profile_name || senderPhone || '',
+            telefono: (contactData as any)?.phone_number || senderPhone || '',
+          };
+          let query = node.data?.queryTemplate
+            ? String(node.data.queryTemplate).replace(/\{\{\s*([\w.]+)\s*\}\}/g, (m, k) => queryVars[k] ?? m)
+            : String(message?.text?.body || message?.text || message?.content || '');
+          const history = await getHistory();
+          if (history.length) {
+            // Match the provider/model of the next LLM in the sequential flow.
+            let nextId: string | undefined = node.id;
+            let llmNode: any;
+            const visited = new Set<string>();
+            while (nextId && !visited.has(nextId)) {
+              visited.add(nextId);
+              nextId = (flow.edges || []).find((edge: any) => edge.source === nextId)?.target;
+              const next = (flow.nodes || []).find((candidate: any) => candidate.id === nextId);
+              if (next?.type === 'llm') { llmNode = next; break; }
+              if (!next || ['interactive', 'capture', 'handoff'].includes(next.type)) break;
+            }
+            if (llmNode && organizationConfig.organizationId) {
+              const config = await getConversationProvider(organizationConfig.organizationId, llmNode.data?.provider);
+              query = await contextualizeKnowledgeQuery(query, history, config, llmNode.data?.model);
+            }
+          }
+          console.log('[Flow Engine] Retrieving knowledge with conversation context');
           const ragResult = await executeRAGNode(
             node.data || {},
             {
@@ -593,18 +783,16 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
           
           // Store RAG result in contact metadata for use in subsequent nodes
           const currentAttributes = (contactData as any)?.custom_attributes || {};
-          await supabase
-            .from('contacts')
-            .update({
-              custom_attributes: {
-                ...currentAttributes,
-                rag_context: ragResult.context,
-                rag_sources: ragResult.sources,
-                rag_query: ragResult.query,
-              }
-            })
-            .eq('id', organizationConfig.contactId);
-            
+          currentRag = ragResult;
+          ragEntryNode = node;
+          const ragAttributes = {
+            ...currentAttributes,
+            rag_context: ragResult.context,
+            rag_sources: ragResult.sources,
+            rag_query: ragResult.query,
+          };
+          (contactData as any).custom_attributes = ragAttributes;
+
           console.log(`[Flow Engine] RAG context stored in contact metadata`);
         } catch (error) {
           console.error('[Flow Engine] RAG node failed:', error);
@@ -785,7 +973,7 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
           .from('contacts')
           .update({
             bot_state: null,
-            custom_attributes: { ...currentAttributes, flow_history: [], bot_status: null }
+            custom_attributes: { ...currentAttributes, flow_history: [], bot_status: null, ai_session: null }
           })
           .eq('id', organizationConfig.contactId);
         contact.bot_state = null;
@@ -853,6 +1041,8 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
             .eq('id', organizationConfig.contactId)
             .eq('organization_id', organizationConfig.organizationId);
 
+          contact.custom_attributes = currentAttributes;
+          contact.bot_state = null;
           // Continue flow
           const nextEdge = flow.edges.find((e: any) => e.source === nodeId);
           if (nextEdge && nextEdge.target) {
@@ -1019,6 +1209,17 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
       console.log(`[Flow Engine] Could not process numeric response as button, continuing to fallback`);
     }
 
+    // Una conversación IA activa continúa en RAG, sin repetir la captura inicial.
+    const aiSession = contact?.custom_attributes?.ai_session;
+    if (aiSession?.flowId === flow.id && aiSession?.conversationId === organizationConfig.conversationId &&
+        !contact?.bot_state && flow.nodes.some((n: any) => n.id === aiSession.entryNodeId && n.type === 'knowledge_retrieval')) {
+      if (aiSession.queryVariable) {
+        contact.custom_attributes[aiSession.queryVariable] = textBody;
+      }
+      await executeNode(flow, aiSession.entryNodeId);
+      return;
+    }
+
     // REACTIVATION TIMER CHECK (Applies only to new flow triggers)
     const { data: lastExec } = await supabase
       .from('flow_executions')
@@ -1030,7 +1231,8 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
       .limit(1)
       .maybeSingle();
 
-    if (lastExec) {
+    const conversationalAI = strategy === 'always' && flow.nodes.some((n: any) => n.type === 'llm');
+    if (lastExec && !conversationalAI) {
       const lastExecTime = new Date(lastExec.executed_at).getTime();
       const now = new Date().getTime();
       const diffMin = (now - lastExecTime) / (1000 * 60);
@@ -1070,7 +1272,7 @@ const notifyHumanAgent = async (routeName: string, alertMessage: string, nodeId:
       // (p.ej. reenvía "info" o el mismo mensaje llega duplicado), no se re-dispara
       // el flujo de nuevo para evitar mensajes repetidos con todo el protocolo.
       const now = Date.now();
-      if (isDuplicateTrigger(senderPhone, matchedTrigger.toLowerCase().trim(), now)) {
+      if (!conversationalAI && isDuplicateTrigger(senderPhone, matchedTrigger.toLowerCase().trim(), now)) {
         console.log(`[Bot Engine] Duplicate trigger "${matchedTrigger}" from ${senderPhone} within cooldown. Skipping to avoid spam.`);
         return;
       }

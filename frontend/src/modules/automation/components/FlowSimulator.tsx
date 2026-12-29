@@ -4,6 +4,7 @@ import {
   Image, Globe, UserCheck, Clock,
   X, RotateCcw, Maximize2, Minimize2
 } from 'lucide-react';
+import { simulateKnowledgeBot } from '../../../services/api';
 
 
 interface FlowSimulatorProps {
@@ -44,6 +45,7 @@ const NODE_LABELS: Record<string, string> = {
 };
 
 export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matchingStrategy = 'strict', onClose }) => {
+  const [conversationHistory, setConversationHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 'welcome',
@@ -75,7 +77,7 @@ export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matc
     setMessages(prev => [...prev, { id: `msg_${Date.now()}_${Math.random()}`, ...msg }]);
   };
 
-  const executeNode = useCallback((nodeId: string) => {
+  const executeNode = useCallback(async (nodeId: string, currentMessage = '') => {
     const node = nodes.find(n => n.id === nodeId);
     if (!node) return;
 
@@ -84,7 +86,7 @@ export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matc
 
     const delayForTyping = node.type === 'delay' ? 600 : 1100;
 
-    setTimeout(() => {
+    setTimeout(async () => {
       setIsTyping(false);
       const ts = now();
 
@@ -242,9 +244,14 @@ export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matc
         }, 900);
 
       } else if (node.type === 'knowledge_retrieval') {
-        const kbId = node.data.knowledgeBaseId || 'default';
+        const kbId = node.data.knowledgeBaseId;
+        if (!kbId || kbId === 'default') {
+          addMessage({ text: 'Error: selecciona una base de conocimiento real para probar este nodo.', sender: 'system', type: 'error', timestamp: ts });
+          setActiveNodeId(null);
+          return;
+        }
         const queryTemplate = node.data.queryTemplate || '{{message}}';
-        const query = queryTemplate.replace(/\{\{message\}\}/g, 'consulta general')
+        const query = queryTemplate.replace(/\{\{message\}\}/g, currentMessage || 'consulta general')
           .replace(/\{\{(\w+)\}\}/g, (_: string, v: string) => capturedVars[v] || `@${v}`);
 
         addMessage({
@@ -254,32 +261,29 @@ export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matc
           timestamp: ts,
         });
 
-        setTimeout(() => {
-          const mockContext = [
-            { content: 'Nuestros productos incluyen camisetas, tazas y gorras personalizadas.', similarity: 0.92, title: 'Catálogo' },
-            { content: 'Los precios van desde $9.99 para planes básicos hasta $29.99 para premium.', similarity: 0.78, title: 'Precios' },
-          ];
-
-          const contextStr = mockContext.map(s => s.content).join('\n');
-          const sourcesStr = mockContext.map(s => `- ${s.title} (${Math.round(s.similarity * 100)}%)`).join('\n');
-
-          setCapturedVars(prev => ({
-            ...prev,
-            rag_context: contextStr,
-            rag_sources: sourcesStr,
-          }));
-
-          addMessage({
-            text: `✅ Base de conocimiento consultada: ${mockContext.length} resultados encontrados`,
-            sender: 'system',
-            type: 'text',
-            timestamp: now(),
+        try {
+          const result = await simulateKnowledgeBot({
+            knowledgeBaseId: kbId, query, history: conversationHistory,
+            provider: nodes.find(n => n.type === 'llm')?.data?.provider,
+            model: nodes.find(n => n.type === 'llm')?.data?.model,
+            systemPrompt: nodes.find(n => n.type === 'llm')?.data?.systemPrompt,
+            userPrompt: nodes.find(n => n.type === 'llm')?.data?.userPrompt || '{{message}}',
+            temperature: nodes.find(n => n.type === 'llm')?.data?.temperature,
+            maxTokens: nodes.find(n => n.type === 'llm')?.data?.maxTokens,
+            autoHandoff: nodes.find(n => n.type === 'llm')?.data?.autoHandoff,
           });
-
+          setCapturedVars(prev => ({ ...prev, rag_context: result.context || '', rag_sources: result.sources || [], llm_response: result.answer || '' }));
+          addMessage({ text: result.sources?.length
+            ? `Búsqueda real completada: ${result.sources.length} fuentes. ${result.answer ? 'Respuesta del proveedor configurado disponible.' : result.escalated ? 'Derivación indicada.' : 'El proveedor no generó respuesta.'}`
+            : 'La búsqueda real no encontró fuentes para esta consulta.',
+            sender: 'system', type: result.sources?.length ? 'text' : 'error', timestamp: now() });
           const next = edges.find(e => e.source === nodeId);
-          if (next?.target) setTimeout(() => executeNode(next.target), 800);
+          if (next?.target) setTimeout(() => executeNode(next.target, currentMessage), 800);
           else setActiveNodeId(null);
-        }, 1200);
+        } catch (error: any) {
+          addMessage({ text: error?.response?.data?.error || 'Falló la búsqueda RAG real.', sender: 'system', type: 'error', timestamp: now() });
+          setActiveNodeId(null);
+        }
 
       } else if (node.type === 'llm') {
         const provider = node.data.provider || 'openai';
@@ -292,29 +296,35 @@ export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matc
           timestamp: ts,
         });
 
-        setTimeout(() => {
-          const mockResponse = `[Simulación ${provider}/${model}]\n\n` +
-            (capturedVars.rag_context
-              ? `Basado en la información recuperada:\n${capturedVars.rag_context.substring(0, 200)}...\n\n`
-              : '') +
-            `Esta es una respuesta simulada del LLM. En producción, se enviaría a la API de ${provider} con el prompt del sistema y del usuario configurados.`;
-
-          addMessage({
-            text: mockResponse,
-            sender: 'bot',
-            type: 'text',
-            timestamp: now(),
+        const kbNode = nodes.find(n => n.type === 'knowledge_retrieval');
+        if (!kbNode?.data?.knowledgeBaseId) {
+          addMessage({ text: 'Error: configura una base de conocimiento real antes de probar este LLM.', sender: 'system', type: 'error', timestamp: ts });
+          setActiveNodeId(null);
+          return;
+        }
+        try {
+          const result = await simulateKnowledgeBot({
+            knowledgeBaseId: kbNode.data.knowledgeBaseId, query: currentMessage || inputValue || 'consulta de prueba',
+            history: conversationHistory, provider: node.data.provider, model: node.data.model,
+            systemPrompt: node.data.systemPrompt, userPrompt: node.data.userPrompt || '{{message}}',
+            temperature: node.data.temperature, maxTokens: node.data.maxTokens, autoHandoff: node.data.autoHandoff,
           });
-
-          setCapturedVars(prev => ({ ...prev, llm_response: mockResponse }));
-
+          if (result.noProvider) throw new Error('Configura y activa el proveedor elegido en Proveedores IA.');
+          const answer = result.answer || (result.escalated ? 'No hay información suficiente; el flujo derivaría la consulta.' : 'El LLM no produjo una respuesta.');
+          addMessage({ text: answer, sender: 'bot', type: 'text', timestamp: now() });
+          setCapturedVars(prev => ({ ...prev, llm_response: answer, rag_context: result.context || '' }));
+          if (!result.escalated && result.answer) setConversationHistory(prev => [...prev,
+            { role: 'user', content: currentMessage }, { role: 'assistant', content: result.answer }].slice(-20));
           const next = edges.find(e => e.source === nodeId);
-          if (next?.target) setTimeout(() => executeNode(next.target), 800);
+          if (next?.target) setTimeout(() => executeNode(next.target, currentMessage), 800);
           else setActiveNodeId(null);
-        }, 2000);
+        } catch (error: any) {
+          addMessage({ text: error?.response?.data?.error || error?.message || 'Falló la solicitud al proveedor LLM.', sender: 'system', type: 'error', timestamp: now() });
+          setActiveNodeId(null);
+        }
       }
     }, delayForTyping);
-  }, [nodes, edges]);
+  }, [nodes, edges, conversationHistory, inputValue]);
 
   const handleReset = () => {
     setMessages([{
@@ -329,6 +339,7 @@ export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matc
     setWaitingForCaptureNodeId(null);
     setActiveNodeId(null);
     setCapturedVars({});
+    setConversationHistory([]);
     setFlowStarted(false);
     setDelayCountdown(null);
     inputRef.current?.focus();
@@ -380,7 +391,7 @@ export const FlowSimulator: React.FC<FlowSimulatorProps> = ({ nodes, edges, matc
     if (triggerNode) {
       setFlowStarted(true);
       const firstEdge = edges.find((e: any) => e.source === triggerNode.id);
-      if (firstEdge?.target) setTimeout(() => executeNode(firstEdge.target), 700);
+      if (firstEdge?.target) setTimeout(() => executeNode(firstEdge.target, text), 700);
     } else {
       setTimeout(() => {
         addMessage({

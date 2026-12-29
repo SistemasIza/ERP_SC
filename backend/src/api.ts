@@ -2,6 +2,9 @@ import dotenv from 'dotenv';
 // Load environment variables immediately
 dotenv.config();
 
+// File logger: duplica la consola a backend/logs/backend.log (debe ir primero)
+import './core/utils/fileLogger';
+
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -19,6 +22,7 @@ import settingsRoutes from './modules/settings/settings.routes';
 import flowRoutes from './modules/bots/bots.routes';
 import leadRoutes from './modules/leads/leads.routes';
 import crmRoutes from './modules/crm/crm.routes';
+import itvRoutes, { publicItvRouter } from './modules/itv/itv.routes';
 import qrRoutes from './modules/integrations/qr.routes';
 import whatsappConnectionsRoutes from './modules/integrations/whatsappConnections.routes';
 import whatsappQRRoutes from './modules/integrations/whatsappQR.routes';
@@ -39,6 +43,10 @@ import calendarRoutes from './modules/calendar/calendar.routes';
 import businessHoursRoutes from './modules/automation/businessHours.routes';
 import promotionsRoutes from './modules/promotions/promotions.routes';
 import quotesRoutes from './modules/crm/quotes.routes';
+import sedesRoutes from './modules/crm/sedes.routes';
+import contactValidationRoutes from './modules/crm/contactValidation.routes';
+import commercialRoutes from './modules/crm/commercial.routes';
+import intelligenceRoutes from './modules/intelligence/intelligence.routes';
 import ordersRoutes from './modules/orders/orders.routes';
 import campaignRoutes from './modules/campaigns/campaigns.routes';
 import reminderRoutes from './modules/reminders/reminders.routes';
@@ -314,6 +322,10 @@ app.post('/api/webhook', handleIncomingWebhook);
 app.use('/api/webhooks', webhookRateLimit);
 app.use('/api/webhooks', webhookRoutes);
 
+// Validación pública ITV (usuarios externos, sin autenticación). Se monta antes
+// del middleware global de autenticación y se protege mediante un token por org.
+app.use('/api/public-itv', publicItvRouter);
+
 // Enforce authentication + tenant isolation + API rate limit on every /api request
 app.use('/api', apiRateLimit);
 app.use('/api', authenticateToken);
@@ -327,6 +339,11 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/flows', flowRoutes);
 app.use('/api/leads', leadRoutes);
 app.use('/api/crm', crmRoutes);
+app.use('/api/sedes', sedesRoutes);
+app.use('/api/contacts', contactValidationRoutes);
+app.use('/api/commercial', commercialRoutes);
+app.use('/api/intelligence', intelligenceRoutes);
+app.use('/api/itv', itvRoutes);
 app.use('/api/qr', qrRoutes);
 app.use('/api/whatsapp-connections', whatsappConnectionsRoutes);
 app.use('/api/whatsapp-qr', whatsappQRRoutes);

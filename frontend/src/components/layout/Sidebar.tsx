@@ -6,10 +6,11 @@ import {
   MessageCircle as _MessageCircle, TrendingUp, QrCode, Store,
   ChevronLeft, ChevronRight, ShieldAlert, BadgeInfo, ChevronDown,
   ShoppingBag, Tag,
-  Bot, Bell,
+  Bot, Bell, Brain,
   Activity, Globe, DollarSign, Database,
+  ClipboardCheck, MapPin, Building2,
   Plus, Minus,
-  Megaphone, Cloud
+  Megaphone, Cloud, BarChart2
 } from 'lucide-react';
 import { SiDialogflow } from 'react-icons/si';
 import { FaWhatsapp, FaInstagram, FaFacebookMessenger } from 'react-icons/fa';
@@ -44,6 +45,7 @@ const sidebarGroups: SidebarGroup[] = [
     items: [
       { icon: LayoutDashboard, label: 'Dashboard', path: '/' },
       { icon: MessageSquare, label: 'Conversaciones', path: '/conversations' },
+      { icon: ClipboardCheck, label: 'Tableros CITV', path: '/citv' },
     ]
   },
   {
@@ -64,6 +66,7 @@ const sidebarGroups: SidebarGroup[] = [
       { icon: Store, label: 'Catálogos', path: '/catalogs' },
       { icon: Tag, label: 'Promociones', path: '/promotions' },
       { icon: Megaphone, label: 'Campañas', path: '/campaigns' },
+      { icon: BarChart2, label: 'Inteligencia Comercial', path: '/intelligence' },
     ]
   },
   {
@@ -73,6 +76,8 @@ const sidebarGroups: SidebarGroup[] = [
     items: [
       { icon: SiDialogflow, label: 'Constructor de Bots', path: '/flow-manager' },
       { icon: Cloud, label: 'Templates WhatsApp', path: '/whatsapp-templates' },
+      { icon: Brain, label: 'Proveedores IA', path: '/ai/providers' },
+      { icon: Database, label: 'Bases de Conocimiento', path: '/knowledge-bases' },
     ]
   },
   {
@@ -107,6 +112,7 @@ const sidebarGroups: SidebarGroup[] = [
     icon: ShieldAlert,
     items: [
       { icon: BadgeInfo, label: 'Equipo', path: '/admin/staff' },
+      { icon: MapPin, label: 'Sedes', path: '/sedes' },
       { icon: BarChart3, label: 'Analíticas', path: '/analytics' },
     ]
   },
@@ -142,7 +148,7 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
   const { user } = useAuth();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar-collapsed') === 'true');
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set(['/connections', '/whatsapp-qr']));
-  
+
   // Estado para los grupos abiertos (acordeón)
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set(['principal', 'crm', 'sales', 'automation', 'channels', 'admin', 'billing', 'superadmin']));
 
@@ -247,11 +253,10 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
                 setHoveredGroup(null);
                 onMobileClose?.();
               }}
-              className={`flex items-center gap-2 px-2 py-1.5 rounded-lg transition-colors ${
-                isActive
+              className={`flex items-center gap-2 px-2 py-1.5 rounded-lg transition-colors ${isActive
                   ? 'bg-orange-500/15 text-orange-400 font-semibold'
                   : 'text-slate-300 hover:text-white hover:bg-white/10 font-medium'
-              }`}
+                }`}
             >
               {ItemIcon ? (
                 <ItemIcon className="w-3.5 h-3.5 shrink-0 opacity-80" />
@@ -323,18 +328,16 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
                   <button
                     type="button"
                     onClick={() => toggleGroup(group.id)}
-                    className={`w-full group/btn flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 ${
-                      isGroupActive
+                    className={`w-full group/btn flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 ${isGroupActive
                         ? 'bg-orange-500/10 text-orange-400 border border-orange-500/20'
                         : 'text-slate-400 hover:text-white hover:bg-white/5'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center gap-1.5 truncate">
-                      <div className={`w-4.5 h-4.5 rounded-md flex items-center justify-center transition-colors shrink-0 ${
-                        isGroupActive
+                      <div className={`w-4.5 h-4.5 rounded-md flex items-center justify-center transition-colors shrink-0 ${isGroupActive
                           ? 'bg-orange-500 text-white shadow-sm'
                           : 'bg-white/10 text-slate-400 group-hover/btn:text-white'
-                      }`}>
+                        }`}>
                         <GroupIcon className="w-3.5 h-3.5" />
                       </div>
                       <span className="text-[8.5px] font-extrabold uppercase tracking-wider truncate">{group.name}</span>
@@ -344,11 +347,10 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
                       <span className="text-[9px] font-medium px-1.5 py-0.5 rounded-md bg-white/10 text-slate-400">
                         {group.items.length}
                       </span>
-                      <div className={`w-4 h-4 rounded-md flex items-center justify-center transition-all ${
-                        isGroupOpen
+                      <div className={`w-4 h-4 rounded-md flex items-center justify-center transition-all ${isGroupOpen
                           ? 'bg-orange-500/20 text-orange-400'
                           : 'text-slate-500 group-hover/btn:text-white'
-                      }`}>
+                        }`}>
                         {isGroupOpen ? <Minus className="w-3 h-3 stroke-[2.5]" /> : <Plus className="w-3 h-3 stroke-[2.5]" />}
                       </div>
                     </div>
@@ -370,11 +372,10 @@ export const Sidebar = ({ onCollapsedChange, isMobileOpen, onMobileClose }: Side
                 >
                   <div
                     title={group.name}
-                    className={`relative flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 cursor-pointer ${
-                      isGroupActive || hoveredGroup?.id === group.id
+                    className={`relative flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 cursor-pointer ${isGroupActive || hoveredGroup?.id === group.id
                         ? 'bg-orange-500/15 text-orange-400 ring-1 ring-orange-500/20'
                         : 'text-slate-500 hover:text-white hover:bg-white/10'
-                    }`}
+                      }`}
                   >
                     <GroupIcon className="w-[18px] h-[18px]" />
                     {isGroupActive && (

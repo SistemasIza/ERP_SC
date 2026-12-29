@@ -47,7 +47,7 @@ export class LLMCompletionNode extends BaseWorkflowNode {
         provider,
         model,
         messages,
-        temperature: temperature || 0.7,
+        temperature: temperature ?? 0.7,
         maxTokens: maxTokens || 1000,
       };
       
@@ -93,7 +93,7 @@ export class LLMCompletionNode extends BaseWorkflowNode {
       errors.push('userPrompt is required');
     }
     
-    const validProviders = ['openai', 'anthropic', 'cohere', 'custom'];
+    const validProviders = ['openai', 'anthropic', 'deepseek', 'gemini', 'llama', 'custom'];
     if (config.provider && !validProviders.includes(config.provider)) {
       errors.push(`provider must be one of: ${validProviders.join(', ')}`);
     }
@@ -119,7 +119,7 @@ export class LLMCompletionNode extends BaseWorkflowNode {
         provider: {
           type: 'string',
           description: 'LLM provider to use',
-          enum: ['openai', 'anthropic', 'cohere', 'custom'],
+          enum: ['openai', 'anthropic', 'deepseek', 'gemini', 'llama', 'custom'],
         },
         model: {
           type: 'string',
